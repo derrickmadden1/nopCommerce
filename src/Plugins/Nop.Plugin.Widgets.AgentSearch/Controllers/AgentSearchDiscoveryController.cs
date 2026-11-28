@@ -1,10 +1,19 @@
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
+using Nop.Core;
 
 namespace Nop.Plugin.Widgets.AgentSearch.Controllers
 {
     [ApiController]
     public class AgentSearchDiscoveryController : ControllerBase
     {
+        private readonly IStoreContext _storeContext;
+
+        public AgentSearchDiscoveryController(IStoreContext storeContext)
+        {
+            _storeContext = storeContext;
+        }
+
         /// <summary>
         /// Serves standard /.well-known/api-catalog endpoint so AI agents can discover the endpoint.
         /// </summary>
@@ -27,6 +36,95 @@ namespace Nop.Plugin.Widgets.AgentSearch.Controllers
                 }
             };
             return Ok(catalog);
+        }
+
+        /// <summary>
+        /// Serves the Personal Agent Protocol (PAP) discovery document (Poppy) for consumer AI agents (e.g., Meta AI, Sierra).
+        /// </summary>
+        [HttpGet(".well-known/poppy.json")]
+        [Produces("application/json")]
+        public async Task<IActionResult> GetPoppyManifest()
+        {
+            var host = $"{Request.Scheme}://{Request.Host}";
+            var store = await _storeContext.GetCurrentStoreAsync();
+            var storeName = store?.Name ?? "Rose Cottage Croft";
+            var domain = Request.Host.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase)
+                ? Request.Host.Host[4..]
+                : Request.Host.Host;
+
+            var poppy = new
+            {
+                protocol_version = "1.0",
+                organization = new
+                {
+                    name = storeName,
+                    domain = domain
+                },
+                apis = new[]
+                {
+                    new
+                    {
+                        type = "openapi",
+                        url = $"{host}/.well-known/openapi-agent-search.json",
+                        description = "Product catalog search and inventory API for AI agents."
+                    }
+                },
+                web = new
+                {
+                    search = $"{host}/api/agent/search"
+                }
+            };
+
+            return Ok(poppy);
+        }
+
+        /// <summary>
+        /// Serves standard /.well-known/agent.json (and agent-card.json / agents.json) agent discovery manifest.
+        /// </summary>
+        [HttpGet(".well-known/agent.json")]
+        [HttpGet(".well-known/agent-card.json")]
+        [HttpGet(".well-known/agents.json")]
+        [Produces("application/json")]
+        public async Task<IActionResult> GetAgentManifest()
+        {
+            var host = $"{Request.Scheme}://{Request.Host}";
+            var store = await _storeContext.GetCurrentStoreAsync();
+            var storeName = store?.Name ?? "Rose Cottage Croft";
+            var domain = Request.Host.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase)
+                ? Request.Host.Host[4..]
+                : Request.Host.Host;
+
+            var agentManifest = new
+            {
+                name = storeName,
+                domain = domain,
+                description = $"Agentic commerce and product catalog search endpoint for {storeName}.",
+                version = "1.0.0",
+                awp_version = "0.1",
+                capabilities = new
+                {
+                    search = true,
+                    catalog = true
+                },
+                apis = new[]
+                {
+                    new
+                    {
+                        type = "openapi",
+                        url = $"{host}/.well-known/openapi-agent-search.json",
+                        description = "Product catalog search API for AI agents."
+                    }
+                },
+                endpoints = new
+                {
+                    search = $"{host}/api/agent/search",
+                    openapi = $"{host}/.well-known/openapi-agent-search.json",
+                    apiCatalog = $"{host}/.well-known/api-catalog",
+                    poppy = $"{host}/.well-known/poppy.json"
+                }
+            };
+
+            return Ok(agentManifest);
         }
 
         /// <summary>
