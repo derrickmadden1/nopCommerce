@@ -39,7 +39,9 @@ public class SeoSchemaViewComponent : NopViewComponent
             var productSchema = await _schemaService.BuildProductSchemaAsync(
                 new Nop.Core.Domain.Catalog.Product { Id = productModel.Id, Name = productModel.Name,
                     Sku = productModel.Sku ?? string.Empty, Price = productModel.ProductPrice.PriceValue ?? 0,
-                    ShortDescription = productModel.ShortDescription });
+                    ShortDescription = productModel.ShortDescription,
+                    Gtin = productModel.Gtin,
+                    ManufacturerPartNumber = productModel.ManufacturerPartNumber });
             if (!string.IsNullOrEmpty(productSchema))
                 scripts.Add(productSchema);
 

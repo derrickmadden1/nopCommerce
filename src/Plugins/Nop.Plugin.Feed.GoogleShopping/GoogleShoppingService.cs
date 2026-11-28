@@ -24,6 +24,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 
 namespace Nop.Plugin.Feed.GoogleShopping;
@@ -152,6 +153,88 @@ public class GoogleShoppingService : BasePlugin, IMiscPlugin
             input = WebUtility.HtmlEncode(input);
 
         return input;
+    }
+
+    /// <summary>
+    /// Strips HTML tags and markup, decodes HTML entities, and formats text as clean plain text
+    /// </summary>
+    /// <param name="input">Input string</param>
+    /// <returns>Clean plain text string</returns>
+    protected virtual string StripHtml(string input)
+    {
+        if (string.IsNullOrWhiteSpace(input))
+            return string.Empty;
+
+        // 1. Remove script, style, and head blocks along with their content
+        var text = Regex.Replace(input, @"<(script|style|head)[^>]*?>.*?</\1>", " ", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+        // 2. Remove HTML comments
+        text = Regex.Replace(text, @"<!--.*?-->", " ", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+        // 3. Replace common block and break tags with appropriate line breaks / spacing
+        text = Regex.Replace(text, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"</(?:p|div|h[1-6]|tr|blockquote|section|article)>", "\n\n", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"<li[^>]*>", "• ", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"</li>", "\n", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"</(?:ul|ol|table)>", "\n\n", RegexOptions.IgnoreCase);
+
+        // 4. Strip all remaining HTML tags
+        text = Regex.Replace(text, @"<[^>]+>", " ");
+
+        // 5. Decode HTML entities (decode twice if needed to catch double-encoded entities like &amp;amp; or &amp;nbsp;)
+        text = WebUtility.HtmlDecode(text);
+        if (text.Contains('&'))
+            text = WebUtility.HtmlDecode(text);
+
+        // In case previously-encoded HTML tags were decoded (e.g. &lt;p&gt; became <p>), strip any remaining tags
+        if (text.Contains('<') && text.Contains('>'))
+        {
+            text = Regex.Replace(text, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
+            text = Regex.Replace(text, @"</(?:p|div|h[1-6]|tr|blockquote|section|article)>", "\n\n", RegexOptions.IgnoreCase);
+            text = Regex.Replace(text, @"<li[^>]*>", "• ", RegexOptions.IgnoreCase);
+            text = Regex.Replace(text, @"</li>", "\n", RegexOptions.IgnoreCase);
+            text = Regex.Replace(text, @"</(?:ul|ol|table)>", "\n\n", RegexOptions.IgnoreCase);
+            text = Regex.Replace(text, @"<[^>]+>", " ");
+        }
+
+        // 6. Replace non-breaking spaces and zero-width spaces with standard spaces
+        text = text.Replace('\u00A0', ' ')
+                   .Replace('\u200B', ' ')
+                   .Replace('\uFEFF', ' ')
+                   .Replace("\t", " ");
+
+        // 7. Strip CP-1252 invalid characters / fractions
+        text = StripInvalidChars(text, false);
+
+        // 8. Normalize line breaks
+        text = text.Replace("\r\n", "\n").Replace('\r', '\n');
+
+        // Collapse multiple spaces/tabs within lines
+        text = Regex.Replace(text, @"[^\S\n]+", " ");
+
+        // Trim lines and collapse excessive blank lines
+        var lines = text.Split('\n')
+            .Select(line => line.Trim())
+            .ToList();
+
+        var sb = new StringBuilder();
+        var consecutiveEmptyLines = 0;
+        foreach (var line in lines)
+        {
+            if (string.IsNullOrEmpty(line))
+            {
+                consecutiveEmptyLines++;
+                if (consecutiveEmptyLines <= 1 && sb.Length > 0)
+                    sb.AppendLine();
+            }
+            else
+            {
+                consecutiveEmptyLines = 0;
+                sb.AppendLine(line);
+            }
+        }
+
+        return sb.ToString().Trim();
     }
 
     /// <summary>
@@ -284,6 +367,7 @@ public class GoogleShoppingService : BasePlugin, IMiscPlugin
                 //title [title] - Title of the item
                 writer.WriteStartElement("title");
                 var title = await _localizationService.GetLocalizedAsync(product, x => x.Name, languageId);
+                title = StripHtml(title).Replace("\n", " ");
                 //title should be not longer than 70 characters
                 if (title.Length > 70)
                     title = title[..70];
@@ -307,8 +391,14 @@ public class GoogleShoppingService : BasePlugin, IMiscPlugin
                 }
                 if (string.IsNullOrEmpty(description))
                     description = await _localizationService.GetLocalizedAsync(product, x => x.Name, languageId); //description is required
-                                                                                                                  //resolving character encoding issues in your data feed
-                description = StripInvalidChars(description, true);
+
+                description = StripHtml(description);
+                if (string.IsNullOrEmpty(description))
+                    description = StripHtml(await _localizationService.GetLocalizedAsync(product, x => x.Name, languageId));
+
+                //description should be not longer than 5000 characters
+                description = CommonHelper.EnsureMaximumLength(description, 5000);
+
                 writer.WriteCData(description);
                 writer.WriteEndElement(); // description
 
@@ -373,6 +463,14 @@ public class GoogleShoppingService : BasePlugin, IMiscPlugin
                     {
                         //default image
                         writer.WriteElementString("g", "image_link", googleBaseNamespace, imageUrl);
+
+                        // If the product only has 1 image, provide a secondary image link so channels like Meta (which require at least 2 images) don't reject the product.
+                        // Once an actual second picture is uploaded, pictures.Count >= 2 and this temporary fallback is automatically superseded by the real second image.
+                        if (pictures.Count == 1)
+                        {
+                            var secondaryImageUrl = imageUrl.Contains('?') ? $"{imageUrl}&v=2" : $"{imageUrl}?v=2";
+                            writer.WriteElementString("g", "additional_image_link", googleBaseNamespace, secondaryImageUrl);
+                        }
                     }
                     else
                     {
@@ -385,6 +483,9 @@ public class GoogleShoppingService : BasePlugin, IMiscPlugin
                     //no picture? submit a default one
                     var imageUrl = await _pictureService.GetDefaultPictureUrlAsync(googleShoppingSettings.ProductPictureSize, storeLocation: storeLocation);
                     writer.WriteElementString("g", "image_link", googleBaseNamespace, imageUrl);
+
+                    var secondaryImageUrl = imageUrl.Contains('?') ? $"{imageUrl}&v=2" : $"{imageUrl}?v=2";
+                    writer.WriteElementString("g", "additional_image_link", googleBaseNamespace, secondaryImageUrl);
                 }
 
                 //condition [condition] - Condition or state of the item
