@@ -21,6 +21,7 @@ public class SchemaService : ISchemaService
     private readonly IUrlRecordService _urlRecordService;
     private readonly ICategoryService _categoryService;
     private readonly IProductService _productService;
+    private readonly IManufacturerService _manufacturerService;
     private readonly MediaSettings _mediaSettings;
 
     private static readonly JsonSerializerOptions _jsonOptions = new()
@@ -37,6 +38,7 @@ public class SchemaService : ISchemaService
         IUrlRecordService urlRecordService,
         ICategoryService categoryService,
         IProductService productService,
+        IManufacturerService manufacturerService,
         MediaSettings mediaSettings)
     {
         _storeContext = storeContext;
@@ -46,6 +48,7 @@ public class SchemaService : ISchemaService
         _urlRecordService = urlRecordService;
         _categoryService = categoryService;
         _productService = productService;
+        _manufacturerService = manufacturerService;
         _mediaSettings = mediaSettings;
     }
 
@@ -63,6 +66,18 @@ public class SchemaService : ISchemaService
 
         // Build breadcrumb from category hierarchy
         var breadcrumbs = await BuildProductBreadcrumbsAsync(product, storeUrl);
+
+        // Get brand (manufacturer or fallback to store name)
+        var defaultManufacturer = (await _manufacturerService.GetProductManufacturersByProductIdAsync(product.Id, showHidden: true)).FirstOrDefault();
+        var brandName = defaultManufacturer != null
+            ? (await _manufacturerService.GetManufacturerByIdAsync(defaultManufacturer.ManufacturerId))?.Name
+            : null;
+
+        if (string.IsNullOrWhiteSpace(brandName))
+        {
+            var store = await _storeContext.GetCurrentStoreAsync();
+            brandName = store?.Name;
+        }
 
         var productSchema = new Dictionary<string, object?>
         {
@@ -85,6 +100,21 @@ public class SchemaService : ISchemaService
                 ["itemCondition"] = "https://schema.org/NewCondition"
             }
         };
+
+        if (!string.IsNullOrWhiteSpace(brandName))
+        {
+            productSchema["brand"] = new Dictionary<string, object?>
+            {
+                ["@type"] = "Brand",
+                ["name"] = brandName
+            };
+        }
+
+        if (!string.IsNullOrEmpty(product.Gtin))
+            productSchema["gtin"] = product.Gtin;
+
+        if (!string.IsNullOrEmpty(product.ManufacturerPartNumber))
+            productSchema["mpn"] = product.ManufacturerPartNumber;
 
         var breadcrumbSchema = new Dictionary<string, object?>
         {

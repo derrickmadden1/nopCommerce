@@ -1,5 +1,6 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text.Encodings.Web;
+using Nop.Core;
 using Nop.Core.Domain.Catalog;
 using Nop.Core.Events;
 using Nop.Services.Customers;
@@ -22,6 +23,7 @@ public partial class JsonLdModelFactory : IJsonLdModelFactory
     protected readonly IEventPublisher _eventPublisher;
     protected readonly INopUrlHelper _nopUrlHelper;
     protected readonly IWebHelper _webHelper;
+    protected readonly IStoreContext _storeContext;
 
     #endregion
 
@@ -31,13 +33,15 @@ public partial class JsonLdModelFactory : IJsonLdModelFactory
         IDateTimeHelper dateTimeHelper,
         IEventPublisher eventPublisher,
         INopUrlHelper nopUrlHelper,
-        IWebHelper webHelper)
+        IWebHelper webHelper,
+        IStoreContext storeContext)
     {
         _customerService = customerService;
         _dateTimeHelper = dateTimeHelper;
         _eventPublisher = eventPublisher;
         _nopUrlHelper = nopUrlHelper;
         _webHelper = webHelper;
+        _storeContext = storeContext;
     }
 
     #endregion
@@ -146,6 +150,14 @@ public partial class JsonLdModelFactory : IJsonLdModelFactory
             ? model.AssociatedProducts.Min(associatedProduct => associatedProduct.ProductPrice.PriceValue)
             : model.ProductPrice.PriceValue;
 
+        var brandList = model.ProductManufacturers?.Select(manufacturer => new JsonLdBrandModel { Name = manufacturer.Name }).ToList() ?? new List<JsonLdBrandModel>();
+        if (!brandList.Any())
+        {
+            var store = await _storeContext.GetCurrentStoreAsync();
+            if (!string.IsNullOrWhiteSpace(store?.Name))
+                brandList.Add(new JsonLdBrandModel { Name = store.Name });
+        }
+
         var product = new JsonLdProductModel
         {
             Name = model.Name,
@@ -161,7 +173,7 @@ public partial class JsonLdModelFactory : IJsonLdModelFactory
                 PriceValidUntil = ConvertDateTimeToIso8601String(model.AvailableEndDate),
                 Availability = @"https://schema.org/" + (model.InStock ? "InStock" : "OutOfStock")
             },
-            Brand = model.ProductManufacturers?.Select(manufacturer => new JsonLdBrandModel { Name = manufacturer.Name }).ToList()
+            Brand = brandList
         };
 
         if (model.ProductReviewOverview.TotalReviews > 0)
