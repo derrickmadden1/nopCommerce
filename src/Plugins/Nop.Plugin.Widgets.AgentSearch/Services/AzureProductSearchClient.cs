@@ -141,6 +141,8 @@ namespace Nop.Plugin.Widgets.AgentSearch.Services
                 Id = doc.TryGetValue("id", out var id) ? id?.ToString() : null,
                 Name = doc.TryGetValue("name", out var name) ? name?.ToString() : null,
                 Description = doc.TryGetValue("shortDescription", out var desc) ? desc?.ToString() : null,
+                Url = doc.TryGetValue("url", out var url) ? url?.ToString() : null,
+                Image = doc.TryGetValue("image", out var img) ? img?.ToString() : (doc.TryGetValue("imageUrl", out var imgUrl) ? imgUrl?.ToString() : null),
                 Price = new AgentPrice
                 {
                     Amount = doc.TryGetValue("price", out var price) && price != null
