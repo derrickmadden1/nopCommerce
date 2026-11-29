@@ -192,6 +192,8 @@ namespace Nop.Plugin.Widgets.AgentSearch.Controllers
                           ""id"": {{ ""type"": ""string"" }},
                           ""name"": {{ ""type"": ""string"" }},
                           ""description"": {{ ""type"": ""string"" }},
+                          ""url"": {{ ""type"": ""string"", ""description"": ""Direct canonical URL to product details page"" }},
+                          ""image"": {{ ""type"": ""string"", ""description"": ""Direct URL to product primary image"" }},
                           ""price"": {{
                             ""type"": ""object"",
                             ""properties"": {{
