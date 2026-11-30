@@ -46,22 +46,14 @@
             return;
         }
 
-        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timeoutId = controller ? setTimeout(function () { controller.abort(); }, 1500) : null;
+        // Retrieve visitor location populated by Cloudflare headers on the server
+        const ipMeta = document.querySelector('meta[name="cf-visitor-ip"]');
+        const cityMeta = document.querySelector('meta[name="cf-visitor-city"]');
 
-        fetch('https://ipapi.co/json/', { signal: controller ? controller.signal : undefined })
-            .then(function (response) {
-                if (!response.ok) throw new Error('ipapi request failed');
-                return response.json();
-            })
-            .then(function (data) {
-                if (timeoutId) clearTimeout(timeoutId);
-                sendHit(data ? data.ip : '', data ? data.city : '');
-            })
-            .catch(function () {
-                if (timeoutId) clearTimeout(timeoutId);
-                sendHit('', '');
-            });
+        const ip = ipMeta ? (ipMeta.getAttribute('content') || '') : '';
+        const city = cityMeta ? (cityMeta.getAttribute('content') || '') : '';
+
+        sendHit(ip, city);
     }
 
     if (document.readyState === 'loading') {
