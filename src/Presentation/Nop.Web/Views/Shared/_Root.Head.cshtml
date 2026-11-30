@@ -66,6 +66,25 @@
     <meta name="keywords" content="@keywords" />
     <meta name="generator" content="nopCommerce" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    @{
+        var cfVisitorIp = Context.Request.Headers["CF-Connecting-IP"].FirstOrDefault()
+            ?? Context.Connection.RemoteIpAddress?.ToString() ?? string.Empty;
+        var rawVisitorCity = Context.Request.Headers["CF-IPCity"].FirstOrDefault() ?? string.Empty;
+        var cfVisitorCity = string.Empty;
+        if (!string.IsNullOrEmpty(rawVisitorCity))
+        {
+            try
+            {
+                cfVisitorCity = System.Uri.UnescapeDataString(rawVisitorCity);
+            }
+            catch
+            {
+                cfVisitorCity = rawVisitorCity;
+            }
+        }
+    }
+    <meta name="cf-visitor-ip" content="@cfVisitorIp" />
+    <meta name="cf-visitor-city" content="@cfVisitorCity" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700&display=swap" />
