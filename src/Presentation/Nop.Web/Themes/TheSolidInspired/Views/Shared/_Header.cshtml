@@ -6,11 +6,6 @@
 @inject Nop.Web.Factories.ICommonModelFactory commonModelFactory
 @inject Nop.Web.Factories.ICatalogModelFactory catalogModelFactory
 @{
-    var socialModel = await commonModelFactory.PrepareSocialModelAsync();
-    var headerLinksModel = await commonModelFactory.PrepareHeaderLinksModelAsync();
-    var categoryNavModel = await catalogModelFactory.PrepareCategoryNavigationModelAsync(0, 0);
-    var rootCategories = categoryNavModel?.Categories ?? new List<CategorySimpleModel>();
-
     var currentController = Url.ActionContext.RouteData.Values["controller"]?.ToString() ?? "";
     var currentAction = Url.ActionContext.RouteData.Values["action"]?.ToString() ?? "";
 
@@ -23,13 +18,48 @@
     var isAccountPage = currentController.Equals("customer", StringComparison.InvariantCultureIgnoreCase);
     var isCategoryPage = currentController.Equals("catalog", StringComparison.InvariantCultureIgnoreCase) &&
                          currentAction.Equals("category", StringComparison.InvariantCultureIgnoreCase);
+    var isProductPage = currentController.Equals("product", StringComparison.InvariantCultureIgnoreCase) &&
+                        currentAction.Equals("productdetails", StringComparison.InvariantCultureIgnoreCase);
 
     var currentCategoryId = 0;
     if (isCategoryPage && Url.ActionContext.RouteData.Values["categoryId"] != null)
     {
         int.TryParse(Url.ActionContext.RouteData.Values["categoryId"].ToString(), out currentCategoryId);
     }
+    var currentProductId = 0;
+    if (isProductPage && Url.ActionContext.RouteData.Values["productId"] != null)
+    {
+        int.TryParse(Url.ActionContext.RouteData.Values["productId"].ToString(), out currentProductId);
+    }
     var currentSeName = ViewContext.RouteData.Values["SeName"]?.ToString() ?? "";
+
+    var socialModel = await commonModelFactory.PrepareSocialModelAsync();
+    var headerLinksModel = await commonModelFactory.PrepareHeaderLinksModelAsync();
+    var categoryNavModel = await catalogModelFactory.PrepareCategoryNavigationModelAsync(currentCategoryId, currentProductId);
+    var rootCategories = categoryNavModel?.Categories ?? new List<CategorySimpleModel>();
+
+    string FindCategorySeNameById(IEnumerable<CategorySimpleModel> categories, int targetId)
+    {
+        if (categories == null || targetId <= 0)
+            return "";
+
+        foreach (var cat in categories)
+        {
+            if (cat.Id == targetId)
+                return cat.SeName ?? "";
+
+            var found = FindCategorySeNameById(cat.SubCategories, targetId);
+            if (!string.IsNullOrEmpty(found))
+                return found;
+        }
+
+        return "";
+    }
+
+    var activeCategorySeName = FindCategorySeNameById(rootCategories, categoryNavModel?.CurrentCategoryId ?? 0);
+    var activeCategoryUrl = !string.IsNullOrEmpty(activeCategorySeName)
+        ? Url.RouteUrl("Category", new { SeName = activeCategorySeName })
+        : "";
 }
 
 <style>
@@ -325,7 +355,6 @@
     }
 
     .main-nav-row .mega-menu-item>a,
-    .main-nav-row .mega-menu-item>button,
     .main-nav-row .mega-menu-item>.mega-menu-button {
         display: inline-flex !important;
         align-items: center !important;
@@ -336,26 +365,16 @@
         cursor: pointer !important;
         margin: 0 !important;
         padding: 10px 0 !important;
-        font-family: inherit !important;
-        font-size: inherit !important;
-        font-weight: inherit !important;
-        color: inherit !important;
-        line-height: inherit !important;
-        text-transform: inherit !important;
-        letter-spacing: inherit !important;
         -webkit-appearance: none !important;
         appearance: none !important;
     }
 
-    .main-nav-row .mega-menu-item:hover>button,
     .main-nav-row .mega-menu-item:hover>.mega-menu-button,
-    .main-nav-row .mega-menu-item>button:focus-visible,
     .main-nav-row .mega-menu-item>.mega-menu-button:focus-visible {
         color: var(--brand-magenta) !important;
     }
 
     .main-nav-row .mega-menu-item:has(.mega-menu-panel)>a::after,
-    .main-nav-row .mega-menu-item:has(.mega-menu-panel)>button::after,
     .main-nav-row .mega-menu-item:has(.mega-menu-panel)>.mega-menu-button::after {
         content: '▼' !important;
         font-size: 0.6rem !important;
@@ -367,16 +386,13 @@
     }
 
     .main-nav-row .mega-menu-item:hover:has(.mega-menu-panel)>a::after,
-    .main-nav-row .mega-menu-item:hover:has(.mega-menu-panel)>button::after,
     .main-nav-row .mega-menu-item:hover:has(.mega-menu-panel)>.mega-menu-button::after,
-    .main-nav-row .mega-menu-item:has(.mega-menu-panel)>button[aria-expanded="true"]::after,
     .main-nav-row .mega-menu-item:has(.mega-menu-panel)>.mega-menu-button[aria-expanded="true"]::after {
         transform: rotate(180deg) !important;
     }
 
     /* Keep desktop mega-menu open when toggled active via click/aria-expanded */
     .main-nav-row .mega-menu-item.is-open>.mega-menu-panel,
-    .main-nav-row .mega-menu-item:has(>button[aria-expanded="true"])>.mega-menu-panel,
     .main-nav-row .mega-menu-item:has(>.mega-menu-button[aria-expanded="true"])>.mega-menu-panel {
         opacity: 1 !important;
         visibility: visible !important;
@@ -388,7 +404,6 @@
             gap: 22px !important;
         }
         .main-nav-row .mega-menu-item>a,
-        .main-nav-row .mega-menu-item>button,
         .main-nav-row .mega-menu-item>.mega-menu-button {
             font-size: 0.85rem !important;
             letter-spacing: 0.5px !important;
@@ -400,7 +415,6 @@
             gap: 14px !important;
         }
         .main-nav-row .mega-menu-item>a,
-        .main-nav-row .mega-menu-item>button,
         .main-nav-row .mega-menu-item>.mega-menu-button {
             font-size: 0.8rem !important;
             letter-spacing: 0.3px !important;
@@ -825,7 +839,7 @@
     @await Component.InvokeAsync("FlyoutShoppingCart")
 </div>
 
-<div id="mobile-nav-panel" class="mobile-nav-panel" style="display: none !important;">
+<div id="mobile-nav-panel" class="mobile-nav-panel" data-active-category-url="@activeCategoryUrl" style="display: none !important;">
     <div class="mobile-nav-header">
         <h3>Menu</h3>
         <button type="button" id="mobile-nav-close" onclick="closeMobileNav()" aria-label="Close navigation menu" style="background: none; border: none; color: #1b1b1b; cursor: pointer; font-size: 1.5rem; padding: 0;"><i class="fas fa-times" aria-hidden="true"></i></button>
@@ -963,12 +977,121 @@
         });
     });
 
-    function openMobileNav() {
+    function normalizeMenuPath(urlStr) {
+        if (!urlStr) return null;
+        try {
+            const u = new URL(urlStr, window.location.origin);
+            if (u.origin !== window.location.origin) return null;
+            const path = u.pathname.replace(/\/+$/, "").toLowerCase();
+            return path || "/";
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function isCurrentPageLink(link) {
+        if (!link) return false;
+        const href = link.getAttribute("href");
+        if (!href || href.startsWith("#") || href.startsWith("javascript:")) return false;
+        const currentPath = normalizeMenuPath(window.location.href);
+        const linkPath = normalizeMenuPath(href);
+        if (!linkPath || linkPath !== currentPath) return false;
+        try {
+            const linkUrl = new URL(href, window.location.origin);
+            if (linkUrl.search === window.location.search) return true;
+            if (!linkUrl.search && !/[?&](pagenumber|orderby|pagesize|specs|price|q)=/i.test(window.location.search)) {
+                return true;
+            }
+        } catch (e) {}
+        return false;
+    }
+
+    function setMobileMenuItemExpanded(item, expanded) {
+        if (!item) return;
+        item.classList.toggle("expanded", expanded);
+        const toggleBtn = item.querySelector(":scope > .mobile-menu-toggle-btn");
+        if (toggleBtn) toggleBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
+        const parentBtn = item.querySelector(":scope > .mega-menu-button");
+        if (parentBtn) parentBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
+    }
+
+    function syncMobileNavToCurrentPage() {
+        const mobileNavPanel = document.getElementById("mobile-nav-panel");
+        if (!mobileNavPanel) return;
+
+        // Reset expanded states & active link markers
+        mobileNavPanel.querySelectorAll(".mega-menu-item").forEach(item => {
+            setMobileMenuItemExpanded(item, false);
+        });
+        mobileNavPanel.querySelectorAll(".mega-menu-root a.is-current-page").forEach(a => {
+            a.classList.remove("is-current-page");
+            a.removeAttribute("aria-current");
+        });
+
+        const menuLinks = Array.from(mobileNavPanel.querySelectorAll(".mega-menu-root a[href]"));
+        if (!menuLinks.length) return;
+
+        const currentPath = normalizeMenuPath(window.location.href);
+        let matchedLink = null;
+        let isExactPageMatch = false;
+
+        // 1. Direct URL match (e.g. current category or product link directly in the menu)
+        if (currentPath && currentPath !== "/") {
+            matchedLink = menuLinks.find(a => normalizeMenuPath(a.getAttribute("href")) === currentPath) || null;
+            if (matchedLink) {
+                isExactPageMatch = true;
+            }
+        }
+
+        // 2. Server-resolved active category URL (e.g. product page -> its primary category)
+        if (!matchedLink) {
+            const activeCategoryUrl = mobileNavPanel.getAttribute("data-active-category-url");
+            const activeCategoryPath = normalizeMenuPath(activeCategoryUrl);
+            if (activeCategoryPath && activeCategoryPath !== "/") {
+                matchedLink = menuLinks.find(a => normalizeMenuPath(a.getAttribute("href")) === activeCategoryPath) || null;
+            }
+        }
+
+        // 3. Breadcrumb fallback (from deepest category up to top-level)
+        if (!matchedLink) {
+            const breadcrumbLinks = Array.from(document.querySelectorAll(".breadcrumb a[href]")).reverse();
+            for (const bcLink of breadcrumbLinks) {
+                const bcPath = normalizeMenuPath(bcLink.getAttribute("href"));
+                if (!bcPath || bcPath === "/") continue;
+                const found = menuLinks.find(a => normalizeMenuPath(a.getAttribute("href")) === bcPath);
+                if (found) {
+                    matchedLink = found;
+                    break;
+                }
+            }
+        }
+
+        if (matchedLink) {
+            matchedLink.classList.add("is-current-page");
+            if (isExactPageMatch) {
+                matchedLink.setAttribute("aria-current", "page");
+            }
+
+            const parentItem = matchedLink.closest(".mega-menu-item");
+            if (parentItem && parentItem.querySelector(".mega-menu-panel")) {
+                setMobileMenuItemExpanded(parentItem, true);
+            }
+
+            setTimeout(() => {
+                matchedLink.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            }, 150);
+        }
+    }
+
+    function openMobileNav(skipAutoExpand) {
         const panel = document.getElementById("mobile-nav-panel");
         const overlay = document.getElementById("mobile-nav-overlay");
         if (panel) {
             panel.style.setProperty("display", "flex", "important");
             panel.classList.add("open");
+            if (skipAutoExpand !== true) {
+                syncMobileNavToCurrentPage();
+            }
         }
         if (overlay) {
             overlay.style.setProperty("display", "block", "important");
@@ -992,20 +1115,16 @@
     }
 
     function openMobileNavToCategory(categoryName) {
-        openMobileNav();
+        openMobileNav(true);
         if (categoryName) {
             const mobileNavPanel = document.getElementById("mobile-nav-panel");
             if (mobileNavPanel) {
                 const items = mobileNavPanel.querySelectorAll(".mega-menu-item");
                 items.forEach(item => {
-                    const link = item.querySelector("a, button, .mega-menu-button");
-                    if (link && link.textContent.trim().toLowerCase() === categoryName.trim().toLowerCase()) {
-                        item.classList.add("expanded");
-                        const toggleBtn = item.querySelector(".mobile-menu-toggle-btn");
-                        if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
-                        if (link.tagName && link.tagName.toLowerCase() === 'button') {
-                            link.setAttribute("aria-expanded", "true");
-                        }
+                    const trigger = item.querySelector(":scope > a, :scope > .mega-menu-button");
+                    const isMatch = trigger && trigger.textContent.trim().toLowerCase() === categoryName.trim().toLowerCase();
+                    setMobileMenuItemExpanded(item, isMatch);
+                    if (isMatch) {
                         setTimeout(() => {
                             item.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                         }, 150);
@@ -1076,7 +1195,7 @@
 
         const menuTrigger = document.getElementById("mobile-menu-toggle");
         if (menuTrigger) {
-            menuTrigger.addEventListener("click", openMobileNav);
+            menuTrigger.addEventListener("click", () => openMobileNav());
         }
 
         const cartOverlay = document.getElementById("mini-cart-overlay");
@@ -1105,19 +1224,22 @@
                     const toggleBtn = document.createElement("button");
                     toggleBtn.type = "button";
                     toggleBtn.className = "mobile-menu-toggle-btn";
-                    toggleBtn.innerHTML = '<i class="fas fa-chevron-down"></i>';
+                    toggleBtn.innerHTML = '<i class="fas fa-chevron-down" aria-hidden="true"></i>';
                     toggleBtn.setAttribute("aria-label", "Toggle sub-menu");
                     toggleBtn.setAttribute("aria-expanded", "false");
                     
-                    const parentTrigger = Array.from(item.children).find(el => el.tagName && (el.tagName.toLowerCase() === 'a' || el.tagName.toLowerCase() === 'button'));
+                    const parentTrigger = Array.from(item.children).find(el =>
+                        el.tagName && (el.tagName.toLowerCase() === 'a' || el.classList.contains('mega-menu-button'))
+                    );
 
                     function toggleSubMenu(e) {
                         e.preventDefault();
                         e.stopPropagation();
-                        const isExpanded = item.classList.toggle("expanded");
-                        toggleBtn.setAttribute("aria-expanded", isExpanded.toString());
-                        if (parentTrigger && parentTrigger.tagName.toLowerCase() === 'button') {
-                            parentTrigger.setAttribute("aria-expanded", isExpanded.toString());
+                        const willExpand = !item.classList.contains("expanded");
+                        setMobileMenuItemExpanded(item, willExpand);
+                        // Prevent lingering focus highlight on touch/pointer collapse
+                        if (!willExpand && e.detail > 0 && document.activeElement && item.contains(document.activeElement)) {
+                            document.activeElement.blur();
                         }
                     }
 
@@ -1130,13 +1252,29 @@
                     item.appendChild(toggleBtn);
                 }
             });
+
+            // Clicking a link for the page the user is already on closes the menu without reloading
+            const navLinks = mobileNavPanel.querySelectorAll(".mega-menu-root a[href]");
+            navLinks.forEach(link => {
+                // Skip top-level parent triggers that expand a sublist
+                const parentItem = link.closest(".mega-menu-item");
+                if (parentItem && link.parentElement === parentItem && parentItem.classList.contains("has-sublist")) {
+                    return;
+                }
+                link.addEventListener("click", function(e) {
+                    if (isCurrentPageLink(link)) {
+                        e.preventDefault();
+                        closeMobileNav();
+                    }
+                });
+            });
         }
 
         // Desktop Mega Menu boundary check and click/hover toggling
-        const megaMenuItems = document.querySelectorAll(".mega-menu-root > .mega-menu-item");
+        const megaMenuItems = document.querySelectorAll(".main-nav-row .mega-menu-root > .mega-menu-item");
         megaMenuItems.forEach(item => {
             const panel = item.querySelector(".mega-menu-panel");
-            const navBtn = item.querySelector(".mega-menu-button, button");
+            const navBtn = item.querySelector(":scope > .mega-menu-button");
             if (panel) {
                 function adjustPanelPosition() {
                     panel.style.left = "";
@@ -1174,7 +1312,7 @@
                         document.querySelectorAll(".main-nav-row .mega-menu-item.is-open").forEach(otherItem => {
                             if (otherItem !== item) {
                                 otherItem.classList.remove("is-open");
-                                const otherBtn = otherItem.querySelector(".mega-menu-button, button");
+                                const otherBtn = otherItem.querySelector(":scope > .mega-menu-button");
                                 if (otherBtn) otherBtn.setAttribute("aria-expanded", "false");
                             }
                         });
@@ -1197,7 +1335,7 @@
             if (!e.target.closest(".main-nav-row .mega-menu-item")) {
                 document.querySelectorAll(".main-nav-row .mega-menu-item.is-open").forEach(openItem => {
                     openItem.classList.remove("is-open");
-                    const btn = openItem.querySelector(".mega-menu-button, button");
+                    const btn = openItem.querySelector(":scope > .mega-menu-button");
                     if (btn) btn.setAttribute("aria-expanded", "false");
                 });
             }
@@ -1208,7 +1346,7 @@
             if (e.key === "Escape") {
                 document.querySelectorAll(".main-nav-row .mega-menu-item.is-open").forEach(openItem => {
                     openItem.classList.remove("is-open");
-                    const btn = openItem.querySelector(".mega-menu-button, button");
+                    const btn = openItem.querySelector(":scope > .mega-menu-button");
                     if (btn) {
                         btn.setAttribute("aria-expanded", "false");
                         btn.focus();

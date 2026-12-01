@@ -360,7 +360,6 @@ button.mega-menu-button {
 }
 
 .main-nav-row .mega-menu-item>a,
-.main-nav-row .mega-menu-item>button,
 .main-nav-row .mega-menu-item>.mega-menu-button {
   background: transparent;
   border: none;
@@ -383,11 +382,9 @@ button.mega-menu-button {
   appearance: none;
 }
 
-.mega-menu-item>a:hover,
-.mega-menu-item>button:hover,
-.mega-menu-item>.mega-menu-button:hover,
-.mega-menu-item>button:focus-visible,
-.mega-menu-item>.mega-menu-button:focus-visible {
+.main-nav-row .mega-menu-item>a:hover,
+.main-nav-row .mega-menu-item>.mega-menu-button:hover,
+.main-nav-row .mega-menu-item>.mega-menu-button:focus-visible {
   color: var(--brand-magenta);
 }
 
@@ -421,10 +418,9 @@ button.mega-menu-button {
 }
 
 /* Show panel on hover or when expanded via button */
-.mega-menu-item:hover>.mega-menu-panel,
-.mega-menu-item.is-open>.mega-menu-panel,
-.mega-menu-item:has(>button[aria-expanded="true"])>.mega-menu-panel,
-.mega-menu-item:has(>.mega-menu-button[aria-expanded="true"])>.mega-menu-panel {
+.main-nav-row .mega-menu-item:hover>.mega-menu-panel,
+.main-nav-row .mega-menu-item.is-open>.mega-menu-panel,
+.main-nav-row .mega-menu-item:has(>.mega-menu-button[aria-expanded="true"])>.mega-menu-panel {
   opacity: 1;
   visibility: visible;
   transform: translateX(-50%) translateY(0);
@@ -495,7 +491,6 @@ button.mega-menu-button {
 
 /* Indicator for items with subcategories */
 .main-nav-row .mega-menu-item:has(.mega-menu-panel)>a::after,
-.main-nav-row .mega-menu-item:has(.mega-menu-panel)>button::after,
 .main-nav-row .mega-menu-item:has(.mega-menu-panel)>.mega-menu-button::after {
   content: '▼';
   font-size: 0.6rem;
@@ -508,9 +503,7 @@ button.mega-menu-button {
 }
 
 .main-nav-row .mega-menu-item:hover:has(.mega-menu-panel)>a::after,
-.main-nav-row .mega-menu-item:hover:has(.mega-menu-panel)>button::after,
 .main-nav-row .mega-menu-item:hover:has(.mega-menu-panel)>.mega-menu-button::after,
-.main-nav-row .mega-menu-item:has(.mega-menu-panel)>button[aria-expanded="true"]::after,
 .main-nav-row .mega-menu-item:has(.mega-menu-panel)>.mega-menu-button[aria-expanded="true"]::after {
   transform: rotate(180deg);
 }
@@ -534,21 +527,6 @@ button.mega-menu-button {
   gap: 40px;
 }
 
-/* Base button reset for non-linking menu category buttons */
-button.mega-menu-button {
-  background: transparent;
-  border: none;
-  padding: 0;
-  margin: 0;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-  text-align: inherit;
-  line-height: inherit;
-  -webkit-appearance: none;
-  appearance: none;
-}
-
 /* Top-level category items */
 .mega-menu>ul>li,
 .top-menu>ul>li {
@@ -557,8 +535,6 @@ button.mega-menu-button {
 
 .mega-menu>ul>li>a,
 .top-menu>ul>li>a,
-.mega-menu>ul>li>button,
-.top-menu>ul>li>button,
 .mega-menu>ul>li>.mega-menu-button,
 .top-menu>ul>li>.mega-menu-button {
   font-family: var(--heading-font);
@@ -573,12 +549,10 @@ button.mega-menu-button {
 
 .mega-menu>ul>li>a:hover,
 .top-menu>ul>li>a:hover,
-.mega-menu>ul>li>button:hover,
-.top-menu>ul>li>button:hover,
 .mega-menu>ul>li>.mega-menu-button:hover,
 .top-menu>ul>li>.mega-menu-button:hover,
-.mega-menu>ul>li>button:focus-visible,
-.top-menu>ul>li>button:focus-visible {
+.mega-menu>ul>li>.mega-menu-button:focus-visible,
+.top-menu>ul>li>.mega-menu-button:focus-visible {
   color: var(--brand-magenta);
 }
 
@@ -1223,7 +1197,6 @@ body {
   }
 
   .mega-menu-item>a,
-  .mega-menu-item>button,
   .mega-menu-item>.mega-menu-button {
     font-size: 0.85rem;
   }
@@ -1394,7 +1367,6 @@ body {
   }
 
   .mega-menu-item>a,
-  .mega-menu-item>button,
   .mega-menu-item>.mega-menu-button {
     font-size: 0.75rem;
     padding: 6px 8px;
@@ -1533,7 +1505,6 @@ body {
   }
 
   .mega-menu-item>a,
-  .mega-menu-item>button,
   .mega-menu-item>.mega-menu-button {
     font-size: 0.75rem;
   }
@@ -1628,7 +1599,6 @@ body {
   }
 
   .mega-menu-item>a,
-  .mega-menu-item>button,
   .mega-menu-item>.mega-menu-button {
     font-size: 0.7rem;
     padding: 6px 0;
@@ -1933,11 +1903,10 @@ body {
     transition: background-color 0.2s ease !important;
   }
 
-  .mobile-nav-content .mega-menu-item:hover {
+  .mobile-nav-content .mega-menu-item.expanded {
     background-color: #fafafa !important;
   }
 
-  .mobile-nav-content .mega-menu-item>button,
   .mobile-nav-content .mega-menu-item>.mega-menu-button {
     background: transparent !important;
     border: none !important;
@@ -1951,7 +1920,6 @@ body {
   }
 
   .mobile-nav-content .mega-menu-item>a,
-  .mobile-nav-content .mega-menu-item>button,
   .mobile-nav-content .mega-menu-item>.mega-menu-button {
     flex: 1 !important;
     display: block !important;
@@ -1966,52 +1934,77 @@ body {
     transition: color 0.2s ease !important;
   }
 
-  .mobile-nav-content .mega-menu-item:hover>a,
   .mobile-nav-content .mega-menu-item.expanded>a,
-  .mobile-nav-content .mega-menu-item:hover>button,
-  .mobile-nav-content .mega-menu-item.expanded>button,
-  .mobile-nav-content .mega-menu-item:hover>.mega-menu-button,
   .mobile-nav-content .mega-menu-item.expanded>.mega-menu-button {
     color: var(--brand-magenta) !important;
   }
 
+  .mobile-nav-content .mega-menu-item>a.is-current-page {
+    color: var(--brand-magenta) !important;
+    background-color: rgba(184, 29, 125, 0.06) !important;
+  }
+
   .mobile-nav-content .mega-menu-item.has-sublist>a,
-  .mobile-nav-content .mega-menu-item.has-sublist>button,
   .mobile-nav-content .mega-menu-item.has-sublist>.mega-menu-button {
     padding-right: 56px !important;
     cursor: pointer !important;
   }
 
   /* Toggle Button Styles - Injected by JS */
+  .mobile-nav-content .mega-menu-item>.mobile-menu-toggle-btn,
   .mobile-menu-toggle-btn {
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
     width: 52px !important;
     height: 52px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    flex: none !important;
     cursor: pointer !important;
     background: transparent !important;
     border: none !important;
     border-left: 1px solid #f0f0f0 !important;
     color: #888 !important;
     font-size: 0.85rem !important;
-    transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), color 0.3s ease, background-color 0.2s ease !important;
+    transition: color 0.3s ease, background-color 0.2s ease !important;
     position: absolute !important;
     right: 0 !important;
+    left: auto !important;
     top: 0 !important;
     z-index: 10 !important;
   }
 
-  .mobile-menu-toggle-btn:hover,
-  .mobile-menu-toggle-btn:active {
-    color: var(--brand-magenta) !important;
-    background: #f7f7f7 !important;
+  .mobile-nav-content .mega-menu-item>.mobile-menu-toggle-btn i,
+  .mobile-menu-toggle-btn i {
+    transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important;
   }
 
   /* Rotate arrow when expanded */
+  .mobile-nav-content .mega-menu-item.expanded>.mobile-menu-toggle-btn,
   .mega-menu-item.expanded .mobile-menu-toggle-btn {
-    transform: rotate(180deg) !important;
     color: var(--brand-magenta) !important;
+  }
+
+  .mobile-nav-content .mega-menu-item.expanded>.mobile-menu-toggle-btn i,
+  .mega-menu-item.expanded .mobile-menu-toggle-btn i {
+    transform: rotate(180deg) !important;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .mobile-nav-content .mega-menu-item:hover {
+      background-color: #fafafa !important;
+    }
+
+    .mobile-nav-content .mega-menu-item:hover>a,
+    .mobile-nav-content .mega-menu-item:hover>.mega-menu-button {
+      color: var(--brand-magenta) !important;
+    }
+
+    .mobile-menu-toggle-btn:hover {
+      color: var(--brand-magenta) !important;
+      background: #f7f7f7 !important;
+    }
   }
 
   /* View All Parent Category Link inside expanded accordion */
@@ -2091,7 +2084,7 @@ body {
 
   /* Sub-menu headings style */
   .mobile-nav-content .mega-menu-heading {
-    padding: 10px 20px 5px 24px !important;
+    padding: 10px 20px 10px 24px !important;
     font-family: var(--heading-font) !important;
     font-size: 0.8rem !important;
     font-weight: 700 !important;
@@ -2100,6 +2093,14 @@ body {
     color: var(--brand-magenta) !important;
     border-bottom: none !important;
     margin-bottom: 0 !important;
+  }
+
+  .mobile-nav-content .mega-menu-heading.is-current-page,
+  .mobile-nav-content .mega-menu-column ul a.is-current-page {
+    background-color: rgba(184, 29, 125, 0.09) !important;
+    color: var(--brand-magenta) !important;
+    font-weight: 700 !important;
+    box-shadow: inset 3px 0 0 var(--brand-magenta) !important;
   }
 
   /* Sub-links styling */
@@ -2122,7 +2123,6 @@ body {
 
   /* Adjust default arrows if any remain from desktop CSS */
   .mega-menu-item:has(.mega-menu-panel)>a::after,
-  .mega-menu-item:has(.mega-menu-panel)>button::after,
   .mega-menu-item:has(.mega-menu-panel)>.mega-menu-button::after {
     display: none !important;
   }
