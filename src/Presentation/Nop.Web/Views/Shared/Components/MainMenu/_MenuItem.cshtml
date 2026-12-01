@@ -1,8 +1,15 @@
-﻿@model MenuItemModel
+@model MenuItemModel
 
 @{
-    var expanded = Model.ChildrenItems.Any() ? $"aria-expanded=false aria-haspopup=menu" : "";
-    var href = !string.IsNullOrEmpty(Model.Url) ? $"href={Model.Url}" : "";
+    var expanded = Model.ChildrenItems.Any() ? "aria-expanded=\"false\" aria-haspopup=\"menu\"" : "";
+    var hasUrl = !string.IsNullOrEmpty(Model.Url);
 }
 
-<a @href @expanded role="button" class="menu__link" tabindex="0">@Model.Title</a>
+@if (hasUrl)
+{
+    <a href="@Model.Url" @Html.Raw(expanded) role="button" class="menu__link" tabindex="0">@Model.Title</a>
+}
+else
+{
+    <button type="button" @Html.Raw(expanded) class="menu__link menu__button" tabindex="0">@Model.Title</button>
+}

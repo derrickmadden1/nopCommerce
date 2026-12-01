@@ -3,32 +3,63 @@
 <ul class="mega-menu-root">
     @foreach (var category in Model)
     {
+        var hasLink = !string.IsNullOrWhiteSpace(category.SeName);
+        var hasChildren = category.Children.Any();
         <li class="mega-menu-item">
-            <a href="@Url.RouteUrl("Category", new { SeName = category.SeName })">
-                @category.Name
-            </a>
+            @if (hasLink)
+            {
+                <a href="@Url.RouteUrl("Category", new { SeName = category.SeName })">
+                    @category.Name
+                </a>
+            }
+            else
+            {
+                <button type="button" class="mega-menu-button" aria-expanded="false" @(hasChildren ? "aria-haspopup=\"true\"" : "")>
+                    @category.Name
+                </button>
+            }
 
-            @if (category.Children.Any())
+            @if (hasChildren)
             {
                 <div class="mega-menu-panel">
                     <div class="mega-menu-columns">
                         @foreach (var sub in category.Children)
                         {
+                            var hasSubLink = !string.IsNullOrWhiteSpace(sub.SeName);
                             <div class="mega-menu-column">
-                                <a class="mega-menu-heading"
-                                   href="@Url.RouteUrl("Category", new { SeName = sub.SeName })">
-                                    @sub.Name
-                                </a>
+                                @if (hasSubLink)
+                                {
+                                    <a class="mega-menu-heading"
+                                       href="@Url.RouteUrl("Category", new { SeName = sub.SeName })">
+                                        @sub.Name
+                                    </a>
+                                }
+                                else
+                                {
+                                    <span class="mega-menu-heading">
+                                        @sub.Name
+                                    </span>
+                                }
 
                                 @if (sub.Children.Any())
                                 {
                                     <ul>
                                         @foreach (var sub2 in sub.Children)
                                         {
+                                            var hasSub2Link = !string.IsNullOrWhiteSpace(sub2.SeName);
                                             <li>
-                                                <a href="@Url.RouteUrl("Category", new { SeName = sub2.SeName })">
-                                                    @sub2.Name
-                                                </a>
+                                                @if (hasSub2Link)
+                                                {
+                                                    <a href="@Url.RouteUrl("Category", new { SeName = sub2.SeName })">
+                                                        @sub2.Name
+                                                    </a>
+                                                }
+                                                else
+                                                {
+                                                    <span>
+                                                        @sub2.Name
+                                                    </span>
+                                                }
                                             </li>
                                         }
                                     </ul>

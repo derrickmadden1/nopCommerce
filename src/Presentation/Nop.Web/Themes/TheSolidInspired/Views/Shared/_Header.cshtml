@@ -324,26 +324,72 @@
         gap: 32px !important;
     }
 
-    .main-nav-row .mega-menu-item>a {
+    .main-nav-row .mega-menu-item>a,
+    .main-nav-row .mega-menu-item>button,
+    .main-nav-row .mega-menu-item>.mega-menu-button {
         display: inline-flex !important;
         align-items: center !important;
         white-space: nowrap !important;
+        background: transparent !important;
+        border: none !important;
+        outline: none !important;
+        cursor: pointer !important;
+        margin: 0 !important;
+        padding: 10px 0 !important;
+        font-family: inherit !important;
+        font-size: inherit !important;
+        font-weight: inherit !important;
+        color: inherit !important;
+        line-height: inherit !important;
+        text-transform: inherit !important;
+        letter-spacing: inherit !important;
+        -webkit-appearance: none !important;
+        appearance: none !important;
     }
 
-    .main-nav-row .mega-menu-item:has(.mega-menu-panel)>a::after {
+    .main-nav-row .mega-menu-item:hover>button,
+    .main-nav-row .mega-menu-item:hover>.mega-menu-button,
+    .main-nav-row .mega-menu-item>button:focus-visible,
+    .main-nav-row .mega-menu-item>.mega-menu-button:focus-visible {
+        color: var(--brand-magenta) !important;
+    }
+
+    .main-nav-row .mega-menu-item:has(.mega-menu-panel)>a::after,
+    .main-nav-row .mega-menu-item:has(.mega-menu-panel)>button::after,
+    .main-nav-row .mega-menu-item:has(.mega-menu-panel)>.mega-menu-button::after {
         content: '▼' !important;
         font-size: 0.6rem !important;
         margin-left: 6px !important;
         display: inline-block !important;
         flex-shrink: 0 !important;
         vertical-align: middle !important;
+        transition: transform 0.3s ease !important;
+    }
+
+    .main-nav-row .mega-menu-item:hover:has(.mega-menu-panel)>a::after,
+    .main-nav-row .mega-menu-item:hover:has(.mega-menu-panel)>button::after,
+    .main-nav-row .mega-menu-item:hover:has(.mega-menu-panel)>.mega-menu-button::after,
+    .main-nav-row .mega-menu-item:has(.mega-menu-panel)>button[aria-expanded="true"]::after,
+    .main-nav-row .mega-menu-item:has(.mega-menu-panel)>.mega-menu-button[aria-expanded="true"]::after {
+        transform: rotate(180deg) !important;
+    }
+
+    /* Keep desktop mega-menu open when toggled active via click/aria-expanded */
+    .main-nav-row .mega-menu-item.is-open>.mega-menu-panel,
+    .main-nav-row .mega-menu-item:has(>button[aria-expanded="true"])>.mega-menu-panel,
+    .main-nav-row .mega-menu-item:has(>.mega-menu-button[aria-expanded="true"])>.mega-menu-panel {
+        opacity: 1 !important;
+        visibility: visible !important;
+        transform: translateX(-50%) translateY(0) !important;
     }
 
     @@media (max-width: 1250px) {
         .main-nav-row .mega-menu-root {
             gap: 22px !important;
         }
-        .main-nav-row .mega-menu-item>a {
+        .main-nav-row .mega-menu-item>a,
+        .main-nav-row .mega-menu-item>button,
+        .main-nav-row .mega-menu-item>.mega-menu-button {
             font-size: 0.85rem !important;
             letter-spacing: 0.5px !important;
         }
@@ -353,7 +399,9 @@
         .main-nav-row .mega-menu-root {
             gap: 14px !important;
         }
-        .main-nav-row .mega-menu-item>a {
+        .main-nav-row .mega-menu-item>a,
+        .main-nav-row .mega-menu-item>button,
+        .main-nav-row .mega-menu-item>.mega-menu-button {
             font-size: 0.8rem !important;
             letter-spacing: 0.3px !important;
         }
@@ -950,11 +998,14 @@
             if (mobileNavPanel) {
                 const items = mobileNavPanel.querySelectorAll(".mega-menu-item");
                 items.forEach(item => {
-                    const link = item.querySelector("a");
+                    const link = item.querySelector("a, button, .mega-menu-button");
                     if (link && link.textContent.trim().toLowerCase() === categoryName.trim().toLowerCase()) {
                         item.classList.add("expanded");
                         const toggleBtn = item.querySelector(".mobile-menu-toggle-btn");
                         if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
+                        if (link.tagName && link.tagName.toLowerCase() === 'button') {
+                            link.setAttribute("aria-expanded", "true");
+                        }
                         setTimeout(() => {
                             item.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                         }, 150);
@@ -1058,19 +1109,22 @@
                     toggleBtn.setAttribute("aria-label", "Toggle sub-menu");
                     toggleBtn.setAttribute("aria-expanded", "false");
                     
-                    const parentLink = Array.from(item.children).find(el => el.tagName && el.tagName.toLowerCase() === 'a');
+                    const parentTrigger = Array.from(item.children).find(el => el.tagName && (el.tagName.toLowerCase() === 'a' || el.tagName.toLowerCase() === 'button'));
 
                     function toggleSubMenu(e) {
                         e.preventDefault();
                         e.stopPropagation();
                         const isExpanded = item.classList.toggle("expanded");
                         toggleBtn.setAttribute("aria-expanded", isExpanded.toString());
+                        if (parentTrigger && parentTrigger.tagName.toLowerCase() === 'button') {
+                            parentTrigger.setAttribute("aria-expanded", isExpanded.toString());
+                        }
                     }
 
                     // For parent categories with no direct page, clicking either the row or chevron toggles the subcategories
                     toggleBtn.addEventListener("click", toggleSubMenu);
-                    if (parentLink) {
-                        parentLink.addEventListener("click", toggleSubMenu);
+                    if (parentTrigger) {
+                        parentTrigger.addEventListener("click", toggleSubMenu);
                     }
                     
                     item.appendChild(toggleBtn);
@@ -1078,12 +1132,13 @@
             });
         }
 
-        // Desktop Mega Menu boundary check to prevent displaying off screen
+        // Desktop Mega Menu boundary check and click/hover toggling
         const megaMenuItems = document.querySelectorAll(".mega-menu-root > .mega-menu-item");
         megaMenuItems.forEach(item => {
             const panel = item.querySelector(".mega-menu-panel");
+            const navBtn = item.querySelector(".mega-menu-button, button");
             if (panel) {
-                item.addEventListener("mouseenter", function() {
+                function adjustPanelPosition() {
                     panel.style.left = "";
                     const rect = panel.getBoundingClientRect();
                     const viewportWidth = window.innerWidth;
@@ -1094,9 +1149,70 @@
                         const overflowLeft = -rect.left;
                         panel.style.left = `calc(50% + ${overflowLeft + 20}px)`;
                     }
+                }
+
+                item.addEventListener("mouseenter", function() {
+                    adjustPanelPosition();
+                    if (navBtn) {
+                        navBtn.setAttribute("aria-expanded", "true");
+                    }
                 });
                 item.addEventListener("mouseleave", function() {
                     panel.style.left = "";
+                    if (navBtn && !item.classList.contains("is-open")) {
+                        navBtn.setAttribute("aria-expanded", "false");
+                    }
+                });
+
+                if (navBtn) {
+                    navBtn.addEventListener("click", function(e) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const willOpen = !item.classList.contains("is-open");
+
+                        // Close any other open desktop menus
+                        document.querySelectorAll(".main-nav-row .mega-menu-item.is-open").forEach(otherItem => {
+                            if (otherItem !== item) {
+                                otherItem.classList.remove("is-open");
+                                const otherBtn = otherItem.querySelector(".mega-menu-button, button");
+                                if (otherBtn) otherBtn.setAttribute("aria-expanded", "false");
+                            }
+                        });
+
+                        item.classList.toggle("is-open", willOpen);
+                        navBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+
+                        if (willOpen) {
+                            adjustPanelPosition();
+                        } else {
+                            panel.style.left = "";
+                        }
+                    });
+                }
+            }
+        });
+
+        // Close desktop dropdowns on outside click
+        document.addEventListener("click", function(e) {
+            if (!e.target.closest(".main-nav-row .mega-menu-item")) {
+                document.querySelectorAll(".main-nav-row .mega-menu-item.is-open").forEach(openItem => {
+                    openItem.classList.remove("is-open");
+                    const btn = openItem.querySelector(".mega-menu-button, button");
+                    if (btn) btn.setAttribute("aria-expanded", "false");
+                });
+            }
+        });
+
+        // Close on Escape key
+        document.addEventListener("keydown", function(e) {
+            if (e.key === "Escape") {
+                document.querySelectorAll(".main-nav-row .mega-menu-item.is-open").forEach(openItem => {
+                    openItem.classList.remove("is-open");
+                    const btn = openItem.querySelector(".mega-menu-button, button");
+                    if (btn) {
+                        btn.setAttribute("aria-expanded", "false");
+                        btn.focus();
+                    }
                 });
             }
         });

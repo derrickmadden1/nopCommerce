@@ -339,12 +339,35 @@ h6 {
   justify-content: center;
 }
 
+/* Base button reset for non-linking menu category buttons */
+button.mega-menu-button {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: inherit;
+  line-height: inherit;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 /* Top-level category items */
 .mega-menu-item {
   position: relative;
 }
 
-.main-nav-row .mega-menu-item>a {
+.main-nav-row .mega-menu-item>a,
+.main-nav-row .mega-menu-item>button,
+.main-nav-row .mega-menu-item>.mega-menu-button {
+  background: transparent;
+  border: none;
+  margin: 0;
+  outline: none;
+  cursor: pointer;
+  color: inherit;
   font-family: var(--heading-font);
   font-weight: 600;
   font-size: 0.9rem;
@@ -355,9 +378,16 @@ h6 {
   align-items: center;
   white-space: nowrap;
   transition: color 0.3s ease;
+  line-height: inherit;
+  -webkit-appearance: none;
+  appearance: none;
 }
 
-.mega-menu-item>a:hover {
+.mega-menu-item>a:hover,
+.mega-menu-item>button:hover,
+.mega-menu-item>.mega-menu-button:hover,
+.mega-menu-item>button:focus-visible,
+.mega-menu-item>.mega-menu-button:focus-visible {
   color: var(--brand-magenta);
 }
 
@@ -390,8 +420,11 @@ h6 {
   background: transparent;
 }
 
-/* Show panel on hover */
-.mega-menu-item:hover>.mega-menu-panel {
+/* Show panel on hover or when expanded via button */
+.mega-menu-item:hover>.mega-menu-panel,
+.mega-menu-item.is-open>.mega-menu-panel,
+.mega-menu-item:has(>button[aria-expanded="true"])>.mega-menu-panel,
+.mega-menu-item:has(>.mega-menu-button[aria-expanded="true"])>.mega-menu-panel {
   opacity: 1;
   visibility: visible;
   transform: translateX(-50%) translateY(0);
@@ -461,7 +494,9 @@ h6 {
 }
 
 /* Indicator for items with subcategories */
-.main-nav-row .mega-menu-item:has(.mega-menu-panel)>a::after {
+.main-nav-row .mega-menu-item:has(.mega-menu-panel)>a::after,
+.main-nav-row .mega-menu-item:has(.mega-menu-panel)>button::after,
+.main-nav-row .mega-menu-item:has(.mega-menu-panel)>.mega-menu-button::after {
   content: '▼';
   font-size: 0.6rem;
   margin-left: 6px;
@@ -469,9 +504,14 @@ h6 {
   display: inline-block;
   flex-shrink: 0;
   transition: transform 0.3s ease;
+  vertical-align: middle;
 }
 
-.main-nav-row .mega-menu-item:hover:has(.mega-menu-panel)>a::after {
+.main-nav-row .mega-menu-item:hover:has(.mega-menu-panel)>a::after,
+.main-nav-row .mega-menu-item:hover:has(.mega-menu-panel)>button::after,
+.main-nav-row .mega-menu-item:hover:has(.mega-menu-panel)>.mega-menu-button::after,
+.main-nav-row .mega-menu-item:has(.mega-menu-panel)>button[aria-expanded="true"]::after,
+.main-nav-row .mega-menu-item:has(.mega-menu-panel)>.mega-menu-button[aria-expanded="true"]::after {
   transform: rotate(180deg);
 }
 
@@ -494,6 +534,21 @@ h6 {
   gap: 40px;
 }
 
+/* Base button reset for non-linking menu category buttons */
+button.mega-menu-button {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: inherit;
+  line-height: inherit;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 /* Top-level category items */
 .mega-menu>ul>li,
 .top-menu>ul>li {
@@ -501,7 +556,11 @@ h6 {
 }
 
 .mega-menu>ul>li>a,
-.top-menu>ul>li>a {
+.top-menu>ul>li>a,
+.mega-menu>ul>li>button,
+.top-menu>ul>li>button,
+.mega-menu>ul>li>.mega-menu-button,
+.top-menu>ul>li>.mega-menu-button {
   font-family: var(--heading-font);
   font-weight: 600;
   font-size: 0.9rem;
@@ -513,7 +572,13 @@ h6 {
 }
 
 .mega-menu>ul>li>a:hover,
-.top-menu>ul>li>a:hover {
+.top-menu>ul>li>a:hover,
+.mega-menu>ul>li>button:hover,
+.top-menu>ul>li>button:hover,
+.mega-menu>ul>li>.mega-menu-button:hover,
+.top-menu>ul>li>.mega-menu-button:hover,
+.mega-menu>ul>li>button:focus-visible,
+.top-menu>ul>li>button:focus-visible {
   color: var(--brand-magenta);
 }
 
@@ -1157,7 +1222,9 @@ body {
     gap: 25px;
   }
 
-  .mega-menu-item>a {
+  .mega-menu-item>a,
+  .mega-menu-item>button,
+  .mega-menu-item>.mega-menu-button {
     font-size: 0.85rem;
   }
 
@@ -1326,7 +1393,9 @@ body {
     justify-content: center;
   }
 
-  .mega-menu-item>a {
+  .mega-menu-item>a,
+  .mega-menu-item>button,
+  .mega-menu-item>.mega-menu-button {
     font-size: 0.75rem;
     padding: 6px 8px;
   }
@@ -1463,7 +1532,9 @@ body {
     gap: 10px;
   }
 
-  .mega-menu-item>a {
+  .mega-menu-item>a,
+  .mega-menu-item>button,
+  .mega-menu-item>.mega-menu-button {
     font-size: 0.75rem;
   }
 
@@ -1556,7 +1627,9 @@ body {
     font-size: 1.3rem;
   }
 
-  .mega-menu-item>a {
+  .mega-menu-item>a,
+  .mega-menu-item>button,
+  .mega-menu-item>.mega-menu-button {
     font-size: 0.7rem;
     padding: 6px 0;
   }
@@ -1864,7 +1937,22 @@ body {
     background-color: #fafafa !important;
   }
 
-  .mobile-nav-content .mega-menu-item>a {
+  .mobile-nav-content .mega-menu-item>button,
+  .mobile-nav-content .mega-menu-item>.mega-menu-button {
+    background: transparent !important;
+    border: none !important;
+    margin: 0 !important;
+    outline: none !important;
+    cursor: pointer !important;
+    text-align: left !important;
+    width: 100% !important;
+    -webkit-appearance: none !important;
+    appearance: none !important;
+  }
+
+  .mobile-nav-content .mega-menu-item>a,
+  .mobile-nav-content .mega-menu-item>button,
+  .mobile-nav-content .mega-menu-item>.mega-menu-button {
     flex: 1 !important;
     display: block !important;
     padding: 16px 20px !important;
@@ -1879,11 +1967,17 @@ body {
   }
 
   .mobile-nav-content .mega-menu-item:hover>a,
-  .mobile-nav-content .mega-menu-item.expanded>a {
+  .mobile-nav-content .mega-menu-item.expanded>a,
+  .mobile-nav-content .mega-menu-item:hover>button,
+  .mobile-nav-content .mega-menu-item.expanded>button,
+  .mobile-nav-content .mega-menu-item:hover>.mega-menu-button,
+  .mobile-nav-content .mega-menu-item.expanded>.mega-menu-button {
     color: var(--brand-magenta) !important;
   }
 
-  .mobile-nav-content .mega-menu-item.has-sublist>a {
+  .mobile-nav-content .mega-menu-item.has-sublist>a,
+  .mobile-nav-content .mega-menu-item.has-sublist>button,
+  .mobile-nav-content .mega-menu-item.has-sublist>.mega-menu-button {
     padding-right: 56px !important;
     cursor: pointer !important;
   }
@@ -2027,7 +2121,9 @@ body {
   }
 
   /* Adjust default arrows if any remain from desktop CSS */
-  .mega-menu-item:has(.mega-menu-panel)>a::after {
+  .mega-menu-item:has(.mega-menu-panel)>a::after,
+  .mega-menu-item:has(.mega-menu-panel)>button::after,
+  .mega-menu-item:has(.mega-menu-panel)>.mega-menu-button::after {
     display: none !important;
   }
 
