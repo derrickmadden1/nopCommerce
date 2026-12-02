@@ -14,7 +14,7 @@
             }
             else
             {
-                <button type="button" class="mega-menu-button" aria-expanded="false" @(hasChildren ? "aria-haspopup=\"true\"" : "")>
+                <button type="button" class="mega-menu-button" aria-expanded="@(hasChildren ? "false" : null)" aria-haspopup="@(hasChildren ? "true" : null)">
                     @category.Name
                 </button>
             }
