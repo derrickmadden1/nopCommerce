@@ -215,6 +215,319 @@ public class PayPalCheckoutTests : CheckoutTestBase
         });
     }
 
+    [Test]
+    [Description("Verifies PayPal Hosted CardFields submission disables button, displays neutral progress message without 'Request in processing' error, blocks duplicate CreateOrder calls, and recovers cleanly on error")]
+    public async Task PayPal_CardFields_Processing_State_Blocks_Duplicate_Clicks_And_Recovers_Cleanly()
+    {
+        var navigator = new CheckoutStepNavigator(Settings);
+        await navigator.NavigateToPayPalCardFieldsAsync(Page);
+
+        var submitBtn = Page.Locator("#card-field-submit-button");
+        var isCardFieldsVisible = false;
+        try
+        {
+            await submitBtn.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 20000 });
+            isCardFieldsVisible = true;
+        }
+        catch
+        {
+            // CardFields not eligible/enabled in current environment
+        }
+
+        if (!isCardFieldsVisible)
+        {
+            Assert.Ignore("Skipping PayPal CardFields E2E test because #card-field-submit-button is not visible (UseCardFields disabled or merchant not eligible).");
+        }
+
+        await FillPayPalHostedCardFieldsAsync(Page, GenerateLuhnVisaCard(), "12/29", "123", "Test Buyer");
+
+        var createOrderCount = 0;
+        var releaseCreateOrder = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var createOrderSeen = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await Page.RouteAsync("**/PayPalCommercePublic/CreateOrder*", async route =>
+        {
+            Interlocked.Increment(ref createOrderCount);
+            createOrderSeen.TrySetResult(true);
+            await releaseCreateOrder.Task;
+
+            await route.FulfillAsync(new()
+            {
+                Status = 200,
+                ContentType = "application/json",
+                Body = "{\"error\":\"Simulated test decline before capture\"}"
+            });
+        });
+
+        try
+        {
+            // Click Pay now with Card once
+            await submitBtn.ClickAsync();
+
+            // Wait until CreateOrder is actually called — this proves the waitingPayPal self-blocking bug is gone
+            var seenTask = await Task.WhenAny(createOrderSeen.Task, Task.Delay(15000));
+            var errorBox = Page.Locator("#card-form-general-error");
+            var errorBoxText = await errorBox.IsVisibleAsync() ? (await errorBox.InnerTextAsync()).Trim() : string.Empty;
+
+            Assert.That(seenTask, Is.EqualTo(createOrderSeen.Task),
+                $"Expected PayPal CardFields submit to reach CreateOrder instead of self-failing. Error box text: '{errorBoxText}'");
+
+            // While in flight: button must be visibly disabled & relabeled, neutral progress shown, and no red 'Request in processing' error
+            var statusBanner = Page.Locator("#card-form-status-message");
+            await statusBanner.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5000 });
+
+            var isDisabled = await submitBtn.IsDisabledAsync();
+            var btnClass = await submitBtn.GetAttributeAsync("class") ?? string.Empty;
+            var btnText = (await submitBtn.InnerTextAsync()).Trim();
+            var statusText = (await statusBanner.InnerTextAsync()).Trim();
+            var errorVisibleDuringProcessing = await errorBox.IsVisibleAsync();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(isDisabled, Is.True, "Pay now button should be disabled immediately while processing.");
+                Assert.That(btnClass, Does.Contain("paypal-button-processing"), "Pay now button should have greyed processing class.");
+                Assert.That(btnText, Does.Contain("Processing").IgnoreCase.And.Contain("please wait").IgnoreCase,
+                    $"Expected processing label on button, got '{btnText}'.");
+                Assert.That(statusText, Does.Contain("Processing your payment").IgnoreCase,
+                    $"Expected neutral progress banner text, got '{statusText}'.");
+                Assert.That(errorVisibleDuringProcessing, Is.False,
+                    $"Red error banner must not appear during normal processing (found: '{errorBoxText}').");
+            });
+
+            // Attempt rapid duplicate clicks while the request is in flight
+            await submitBtn.ClickAsync(new() { Force = true });
+            await submitBtn.ClickAsync(new() { Force = true });
+            await Task.Delay(500);
+
+            Assert.That(createOrderCount, Is.EqualTo(1), "Duplicate clicks while processing must not send additional CreateOrder requests.");
+
+            // Release simulated error response and verify clean UI recovery
+            releaseCreateOrder.TrySetResult(true);
+
+            await errorBox.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 10000 });
+            var recoveredErrorText = (await errorBox.InnerTextAsync()).Trim();
+            var isEnabledAfterError = await submitBtn.IsEnabledAsync();
+            var statusVisibleAfterError = await statusBanner.IsVisibleAsync();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(isEnabledAfterError, Is.True, "Button should re-enable cleanly after a pre-capture error.");
+                Assert.That(statusVisibleAfterError, Is.False, "Progress status banner should hide after error.");
+                Assert.That(recoveredErrorText, Does.Contain("Simulated test decline before capture"));
+                Assert.That(recoveredErrorText, Does.Not.Contain("Request in processing").IgnoreCase);
+            });
+        }
+        finally
+        {
+            releaseCreateOrder.TrySetResult(true);
+            await Page.UnrouteAsync("**/PayPalCommercePublic/CreateOrder*");
+        }
+    }
+
+    [Test]
+    [Description("Runs full end-to-end checkout through /checkout/paymentinfo using PayPal Hosted CardFields ('Pay now with Card') and verifies order placement")]
+    public async Task PayPal_Sandbox_CardFields_Checkout_Places_Order_Successfully()
+    {
+        EnsurePayPalCredentialsConfigured();
+
+        var navigator = new CheckoutStepNavigator(Settings);
+        await navigator.NavigateToPayPalCardFieldsAsync(Page);
+
+        var submitBtn = Page.Locator("#card-field-submit-button");
+        var isCardFieldsVisible = false;
+        try
+        {
+            await submitBtn.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 20000 });
+            isCardFieldsVisible = true;
+        }
+        catch
+        {
+            // CardFields not eligible/enabled in current environment
+        }
+
+        if (!isCardFieldsVisible)
+        {
+            Assert.Ignore("Skipping PayPal CardFields sandbox test because #card-field-submit-button is not visible.");
+        }
+
+        await FillPayPalHostedCardFieldsAsync(Page, GenerateLuhnVisaCard(), "12/29", "123", "Test Buyer");
+
+        await submitBtn.ClickAsync();
+
+        // Confirm processing state appears without triggering the old 'Request in processing' error
+        var statusBanner = Page.Locator("#card-form-status-message");
+        try
+        {
+            await statusBanner.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5000 });
+        }
+        catch
+        {
+            // Fast completion may already be navigating away
+        }
+
+        var errorBox = Page.Locator("#card-form-general-error");
+        if (await errorBox.IsVisibleAsync())
+        {
+            var errText = (await errorBox.InnerTextAsync()).Trim();
+            Assert.That(errText, Does.Not.Contain("Request in processing").IgnoreCase,
+                $"CardFields submission regressed to self-blocking error: '{errText}'");
+        }
+
+        // Wait for either ConfirmOrder (if SkipOrderConfirmPage=false) or CheckoutCompleted
+        await Page.WaitForURLAsync(
+            url => url.Contains("/checkout/completed", StringComparison.OrdinalIgnoreCase) ||
+                   url.Contains("ConfirmOrder", StringComparison.OrdinalIgnoreCase),
+            new() { Timeout = 60000 });
+
+        if (Page.Url.Contains("ConfirmOrder", StringComparison.OrdinalIgnoreCase))
+        {
+            var termsCheckbox = Page.Locator("#termsofservice");
+            if (await termsCheckbox.CountAsync() > 0 && !await termsCheckbox.IsCheckedAsync())
+            {
+                await termsCheckbox.CheckAsync(new() { Force = true });
+            }
+
+            var confirmBtn = Page.Locator("button.confirm-order-next-step-button, button[name='nextstep']").First;
+            await confirmBtn.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 15000 });
+            await confirmBtn.ClickAsync();
+
+            await Page.WaitForURLAsync(
+                url => url.Contains("/checkout/completed", StringComparison.OrdinalIgnoreCase),
+                new() { Timeout = 60000 });
+        }
+
+        var orderNumber = await navigator.ExtractOrderNumberAsync(Page);
+        TestContext.WriteLine($"PayPal CardFields Sandbox Result: OrderNumber={orderNumber}");
+        Assert.That(orderNumber, Is.Not.Null.And.Not.Empty, "Expected non-empty order number on /checkout/completed.");
+    }
+
+    [Test]
+    [Description("Verifies that when a card payment stays in processing for 30+ seconds, the status banner transitions to the delayed amber guidance message")]
+    public async Task PayPal_CardFields_Slow_Payment_Shows_30s_Timeout_Guidance()
+    {
+        var navigator = new CheckoutStepNavigator(Settings);
+        await navigator.NavigateToPayPalCardFieldsAsync(Page);
+
+        var submitBtn = Page.Locator("#card-field-submit-button");
+        var isCardFieldsVisible = false;
+        try
+        {
+            await submitBtn.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 20000 });
+            isCardFieldsVisible = true;
+        }
+        catch { }
+
+        if (!isCardFieldsVisible)
+        {
+            Assert.Ignore("Skipping PayPal CardFields timeout test because #card-field-submit-button is not visible.");
+        }
+
+        // Install Playwright fake clock after PayPal SDK has finished rendering, then trigger processing state and advance 31s
+        await Page.Clock.InstallAsync();
+        await Page.EvaluateAsync("() => setCardSubmitProcessing(true, true)");
+
+        var statusBanner = Page.Locator("#card-form-status-message");
+        await statusBanner.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5000 });
+
+        var initialClass = await statusBanner.GetAttributeAsync("class") ?? string.Empty;
+        var initialText = (await statusBanner.InnerTextAsync()).Trim();
+        Assert.That(initialClass, Does.Not.Contain("paypal-status-delayed"));
+        Assert.That(initialText, Does.Contain("Processing your payment").IgnoreCase);
+
+        await Page.Clock.FastForwardAsync(31000);
+
+        var delayedClass = await statusBanner.GetAttributeAsync("class") ?? string.Empty;
+        var delayedText = (await statusBanner.InnerTextAsync()).Trim();
+        Assert.Multiple(() =>
+        {
+            Assert.That(delayedClass, Does.Contain("paypal-status-delayed"), "Status banner should switch to delayed amber styling after 30 seconds.");
+            Assert.That(delayedText, Does.Contain("taking longer than usual").IgnoreCase);
+            Assert.That(delayedText, Does.Contain("charged twice").IgnoreCase);
+            Assert.That(delayedText, Does.Contain("email").IgnoreCase);
+        });
+    }
+
+    private static async Task FillPayPalHostedCardFieldsAsync(IPage page, string cardNumber, string expiry, string cvv, string cardholderName)
+    {
+        var nameContainer = page.Locator("#card-name-field-container");
+        if (await nameContainer.IsVisibleAsync())
+        {
+            var nameInput = page.FrameLocator("#card-name-field-container iframe").Locator("input").First;
+            await nameInput.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 15000 });
+            await nameInput.ClickAsync();
+            await nameInput.FillAsync(cardholderName);
+        }
+
+        var numberInput = page.FrameLocator("#card-number-field-container iframe").Locator("input").First;
+        await numberInput.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 15000 });
+        await numberInput.ClickAsync();
+        await numberInput.FillAsync(cardNumber);
+
+        var expiryInput = page.FrameLocator("#card-expiry-field-container iframe").Locator("input").First;
+        await expiryInput.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 15000 });
+        await expiryInput.ClickAsync();
+        await expiryInput.FillAsync(expiry);
+
+        var cvvInput = page.FrameLocator("#card-cvv-field-container iframe").Locator("input").First;
+        await cvvInput.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 15000 });
+        await cvvInput.ClickAsync();
+        await cvvInput.FillAsync(cvv);
+
+        // Allow PayPal CardFields iframe state validation to settle
+        await Task.Delay(500);
+    }
+
+    private static string GenerateLuhnVisaCard()
+    {
+        var prefix = "401288";
+        var rng = new Random();
+        var digits = new int[16];
+        for (var i = 0; i < prefix.Length; i++)
+            digits[i] = prefix[i] - '0';
+        for (var i = prefix.Length; i < 15; i++)
+            digits[i] = rng.Next(0, 10);
+
+        var sum = 0;
+        for (var i = 0; i < 15; i++)
+        {
+            var d = digits[i];
+            if (i % 2 == 0)
+            {
+                d *= 2;
+                if (d > 9) d -= 9;
+            }
+            sum += d;
+        }
+        digits[15] = (10 - (sum % 10)) % 10;
+        return string.Concat(digits);
+    }
+
+    private sealed class CheckoutStepNavigator : BaseCheckoutFlow
+    {
+        public CheckoutStepNavigator(Configuration.CheckoutTestSettings settings) : base(settings) { }
+        public override string RouteName => "paypal-cardfields-navigator";
+        public override Task<CheckoutResult> RunAsync(IPage page, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new CheckoutResult(RouteName, true, null, TimeSpan.Zero, null));
+
+        public async Task NavigateToPayPalCardFieldsAsync(IPage page)
+        {
+            await NavigateToPaymentInfoAsync(page, CheckoutAuthMode.Guest, "Payments.PayPalCommerce");
+            // PaymentInfo redirects automatically to PayPalCommerce's PluginPaymentInfo page
+            await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
+            try
+            {
+                await page.WaitForURLAsync(
+                    url => url.Contains("PayPalCommerce", StringComparison.OrdinalIgnoreCase) ||
+                           url.Contains("paymentinfo", StringComparison.OrdinalIgnoreCase),
+                    new() { Timeout = 15000 });
+            }
+            catch { }
+        }
+
+        public Task<string> ExtractOrderNumberAsync(IPage page) =>
+            WaitForOrderCompletionAndGetNumberAsync(page, timeoutSeconds: 15);
+    }
+
     private void EnsurePayPalCredentialsConfigured()
     {
         if (string.IsNullOrWhiteSpace(Settings.PayPal.SandboxBuyerEmail) ||
