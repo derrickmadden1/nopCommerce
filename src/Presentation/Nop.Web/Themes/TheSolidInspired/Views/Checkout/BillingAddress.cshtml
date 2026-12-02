@@ -66,6 +66,7 @@
                 </div>
                 
                 <div class="enter-address-modern">
+                    <div id="billing-error-summary" class="checkout-validation-summary" role="alert" aria-live="assertive" tabindex="-1" style="display: none;"></div>
                     <div asp-validation-summary="ModelOnly" class="message-error"></div>
                     @{
                         var dataDictAddress = new ViewDataDictionary(ViewData);
@@ -95,3 +96,191 @@
         </form>
     </div>
 </div>
+
+<script asp-location="Footer">
+    $(function () {
+        var $form = $('#billing-form');
+        var $summary = $('#billing-error-summary');
+        if ($form.length === 0 || $summary.length === 0) return;
+
+        function getScrollOffset() {
+            var $header = $('.header-modern');
+            var headerHeight = $header.length > 0 ? $header.outerHeight() : 0;
+            return Math.max(headerHeight + 24, 110);
+        }
+
+        function scrollToElement($el, focusField) {
+            if (!$el || $el.length === 0) return;
+            var targetTop = Math.max(0, $el.offset().top - getScrollOffset());
+            $('html, body').stop(true).animate({ scrollTop: targetTop }, 350, function () {
+                if (focusField && focusField.length > 0) {
+                    try {
+                        focusField[0].focus({ preventScroll: true });
+                    } catch (e) {
+                        focusField.trigger('focus');
+                    }
+                }
+            });
+        }
+
+        function getFieldLabel($field) {
+            var id = $field.attr('id');
+            if (id) {
+                var $label = $form.find('label[for="' + id.replace(/"/g, '\\"') + '"]').first();
+                if ($label.length > 0) {
+                    return $.trim($label.text()).replace(/[:*]\s*$/, '');
+                }
+            }
+            return '';
+        }
+
+        function collectErrors(validator) {
+            var items = [];
+            var seen = {};
+
+            // Model-level server errors
+            $form.find('.validation-summary-errors li').each(function () {
+                var text = $.trim($(this).text());
+                if (text && !seen['model:' + text]) {
+                    seen['model:' + text] = true;
+                    items.push({ text: text, $field: null });
+                }
+            });
+
+            // Client-side validator errors
+            if (validator && validator.errorList && validator.errorList.length > 0) {
+                $.each(validator.errorList, function (_, err) {
+                    var $field = $(err.element);
+                    var key = $field.attr('id') || $field.attr('name') || err.message;
+                    if (!seen[key]) {
+                        seen[key] = true;
+                        var label = getFieldLabel($field);
+                        var msg = err.message || 'This field is required.';
+                        var display = (label && msg.toLowerCase().indexOf(label.toLowerCase()) === -1)
+                            ? (label + ': ' + msg)
+                            : msg;
+                        items.push({ text: display, $field: $field });
+                    }
+                });
+            } else {
+                // Server-side field validation errors
+                $form.find('.field-validation-error').each(function () {
+                    var $span = $(this);
+                    var msg = $.trim($span.text());
+                    if (!msg) return;
+                    var fieldName = $span.attr('data-valmsg-for');
+                    var $field = fieldName
+                        ? $form.find('[name="' + fieldName.replace(/"/g, '\\"') + '"]').filter(':visible').first()
+                        : $span.closest('.inputs').find('input, select, textarea').filter(':visible').first();
+                    var key = ($field && $field.length > 0) ? ($field.attr('id') || $field.attr('name') || msg) : msg;
+                    if (!seen[key]) {
+                        seen[key] = true;
+                        if ($field && $field.length > 0) {
+                            $field.addClass('input-validation-error');
+                        }
+                        var label = ($field && $field.length > 0) ? getFieldLabel($field) : '';
+                        var display = (label && msg.toLowerCase().indexOf(label.toLowerCase()) === -1)
+                            ? (label + ': ' + msg)
+                            : msg;
+                        items.push({ text: display, $field: ($field && $field.length > 0) ? $field : null });
+                    }
+                });
+            }
+
+            return items;
+        }
+
+        function renderErrorSummary(items, shouldScroll) {
+            if (!items || items.length === 0) {
+                $summary.hide().empty();
+                return;
+            }
+
+            $summary.empty();
+            var $title = $('<div class="checkout-validation-summary-title"></div>')
+                .append($('<i class="fas fa-exclamation-circle" aria-hidden="true"></i>'))
+                .append($('<span></span>').text('Please check the highlighted billing details before continuing:'));
+            var $list = $('<ul></ul>');
+
+            var $firstField = null;
+            $.each(items, function (_, item) {
+                var $li = $('<li></li>');
+                if (item.$field && item.$field.length > 0) {
+                    if (!$firstField) $firstField = item.$field;
+                    var fieldId = item.$field.attr('id');
+                    var $link = $('<a></a>')
+                        .attr('href', fieldId ? ('#' + fieldId) : '#')
+                        .text(item.text)
+                        .on('click', function (e) {
+                            e.preventDefault();
+                            var $row = item.$field.closest('.inputs');
+                            scrollToElement($row.length > 0 ? $row : item.$field, item.$field);
+                        });
+                    $li.append($link);
+                } else {
+                    $li.text(item.text);
+                }
+                $list.append($li);
+            });
+
+            $summary.append($title).append($list).show();
+
+            if (shouldScroll) {
+                if ($firstField && $firstField.length > 0) {
+                    var $firstRow = $firstField.closest('.inputs');
+                    var $scrollTarget = $firstRow.length > 0 ? $firstRow : $firstField;
+                    // If the summary and first invalid field fit comfortably together, scroll to summary so both are visible
+                    if ($scrollTarget.offset().top - $summary.offset().top <= 240) {
+                        scrollToElement($summary, $firstField);
+                    } else {
+                        scrollToElement($scrollTarget, $firstField);
+                    }
+                } else {
+                    scrollToElement($summary, $summary);
+                }
+            }
+        }
+
+        // Prevent jQuery Validate's default abrupt jump so our smooth scroll + sticky-header offset handles focus
+        var validator = $form.data('validator');
+        if (validator && validator.settings) {
+            validator.settings.focusInvalid = false;
+        }
+
+        $form.on('invalid-form.validate', function (event, currentValidator) {
+            var items = collectErrors(currentValidator);
+            renderErrorSummary(items, true);
+        });
+
+        // Also handle native HTML5 invalid events (if any constraint attributes exist)
+        $form.on('submit', function () {
+            var v = $form.data('validator');
+            if (v && typeof v.valid === 'function' && !$form.valid()) {
+                var items = collectErrors(v);
+                renderErrorSummary(items, true);
+                return false;
+            }
+        });
+
+        // Refresh or hide the summary as the customer fixes fields
+        $form.on('input change blur', 'input, select, textarea', function () {
+            if (!$summary.is(':visible')) return;
+            var $el = $(this);
+            var v = $form.data('validator');
+            if (v && typeof v.element === 'function') {
+                v.element(this);
+                var items = collectErrors(v);
+                renderErrorSummary(items, false);
+            } else {
+                var items = collectErrors(null);
+                renderErrorSummary(items, false);
+            }
+        });
+
+        // Handle server-side validation errors on page reload
+        var initialItems = collectErrors(null);
+        if (initialItems.length > 0) {
+            renderErrorSummary(initialItems, true);
+        }
+    });
+</script>

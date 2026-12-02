@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Memory;
+using Nop.Core;
 using Nop.Core.Http;
 using Nop.Plugin.Payments.PayPalCommerce.Domain;
 using Nop.Plugin.Payments.PayPalCommerce.Factories;
@@ -17,10 +20,22 @@ public class PayPalCommercePublicController : BasePublicController
 {
     #region Fields
 
+    private sealed class KeyedLockEntry
+    {
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+        public int RefCount;
+    }
+
+    private static readonly object _lockRegistrySync = new();
+    private static readonly Dictionary<string, KeyedLockEntry> _keyedLocks = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<int, int> _activeCustomerFinalizations = new();
+
     private readonly ILocalizationService _localizationService;
     private readonly ILogger _logger;
+    private readonly IMemoryCache _memoryCache;
     private readonly INotificationService _notificationService;
     private readonly IWebHelper _webHelper;
+    private readonly IWorkContext _workContext;
     private readonly PayPalCommerceModelFactory _modelFactory;
 
     #endregion
@@ -29,15 +44,74 @@ public class PayPalCommercePublicController : BasePublicController
 
     public PayPalCommercePublicController(ILocalizationService localizationService,
         ILogger logger,
+        IMemoryCache memoryCache,
         INotificationService notificationService,
         IWebHelper webHelper,
+        IWorkContext workContext,
         PayPalCommerceModelFactory modelFactory)
     {
         _localizationService = localizationService;
         _logger = logger;
+        _memoryCache = memoryCache;
         _notificationService = notificationService;
         _webHelper = webHelper;
+        _workContext = workContext;
         _modelFactory = modelFactory;
+    }
+
+    #endregion
+
+    #region Utilities
+
+    private static KeyedLockEntry RentKeyedLock(string key)
+    {
+        lock (_lockRegistrySync)
+        {
+            if (!_keyedLocks.TryGetValue(key, out var entry))
+            {
+                entry = new KeyedLockEntry();
+                _keyedLocks[key] = entry;
+            }
+            entry.RefCount++;
+            return entry;
+        }
+    }
+
+    private static void ReturnKeyedLock(string key, KeyedLockEntry entry, bool releaseSemaphore)
+    {
+        if (releaseSemaphore)
+            entry.Semaphore.Release();
+
+        lock (_lockRegistrySync)
+        {
+            entry.RefCount--;
+            if (entry.RefCount <= 0)
+            {
+                _keyedLocks.Remove(key);
+                entry.Semaphore.Dispose();
+            }
+        }
+    }
+
+    private static string GetCompletedOrderCacheKey(string paypalOrderId) =>
+        $"paypalcommerce:completed-order:{paypalOrderId.Trim().ToUpperInvariant()}";
+
+    private bool TryGetCompletedOrderId(string paypalOrderId, out string completedOrderId)
+    {
+        completedOrderId = null;
+        if (string.IsNullOrWhiteSpace(paypalOrderId))
+            return false;
+
+        return _memoryCache.TryGetValue(GetCompletedOrderCacheKey(paypalOrderId), out completedOrderId) &&
+               !string.IsNullOrEmpty(completedOrderId);
+    }
+
+    private void CacheCompletedOrderId(string paypalOrderId, string completedOrderId)
+    {
+        if (string.IsNullOrWhiteSpace(paypalOrderId) || string.IsNullOrWhiteSpace(completedOrderId))
+            return;
+
+        _memoryCache.Set(GetCompletedOrderCacheKey(paypalOrderId), completedOrderId, TimeSpan.FromMinutes(15));
     }
 
     #endregion
@@ -83,27 +157,45 @@ public class PayPalCommercePublicController : BasePublicController
     [HttpPost]
     public async Task<IActionResult> CreateOrder(int placement, string paymentSource, int cardId, bool saveCard)
     {
-        var model = await _modelFactory.PrepareOrderModelAsync((ButtonPlacement)placement, null, paymentSource, cardId, saveCard);
+        var customer = await _workContext.GetCurrentCustomerAsync();
+        if (customer is not null && _activeCustomerFinalizations.TryGetValue(customer.Id, out var activeCount) && activeCount > 0)
+            return ErrorJson("Your payment is already being processed. Please wait and do not submit again.");
 
-        if (!string.IsNullOrEmpty(model.Error))
-            await _logger.ErrorAsync($"{PayPalCommerceDefaults.SystemName} error in CreateOrder: {model.Error}");
-        else if (string.IsNullOrEmpty(model.OrderId))
-            await _logger.ErrorAsync($"{PayPalCommerceDefaults.SystemName} error in CreateOrder: OrderId is empty, but no error message was provided.");
+        var lockKey = $"create-order:{customer?.Id ?? 0}";
+        var lockEntry = RentKeyedLock(lockKey);
+        var acquired = false;
+        try
+        {
+            acquired = await lockEntry.Semaphore.WaitAsync(0);
+            if (!acquired)
+                return ErrorJson("Your payment is already being processed. Please wait and do not submit again.");
 
-        if (model.LoginIsRequired)
-            return Json(new { redirect = Url.RouteUrl(NopRouteNames.General.LOGIN, new { returnUrl = Url.RouteUrl(NopRouteNames.General.CART) }) });
+            var model = await _modelFactory.PrepareOrderModelAsync((ButtonPlacement)placement, null, paymentSource, cardId, saveCard);
 
-        if (!model.CheckoutIsEnabled)
-            return Json(new { redirect = Url.RouteUrl(NopRouteNames.General.CART) });
+            if (!string.IsNullOrEmpty(model.Error))
+                await _logger.ErrorAsync($"{PayPalCommerceDefaults.SystemName} error in CreateOrder: {model.Error}");
+            else if (string.IsNullOrEmpty(model.OrderId))
+                await _logger.ErrorAsync($"{PayPalCommerceDefaults.SystemName} error in CreateOrder: OrderId is empty, but no error message was provided.");
 
-        if (!string.IsNullOrEmpty(model.Error))
-            return ErrorJson(model.Error);
+            if (model.LoginIsRequired)
+                return Json(new { redirect = Url.RouteUrl(NopRouteNames.General.LOGIN, new { returnUrl = Url.RouteUrl(NopRouteNames.General.CART) }) });
 
-        //customer can complete 3D Secure if prompted
-        if (cardId > 0 && !string.IsNullOrEmpty(model.PayerActionUrl))
-            return Json(new { redirect = model.PayerActionUrl });
+            if (!model.CheckoutIsEnabled)
+                return Json(new { redirect = Url.RouteUrl(NopRouteNames.General.CART) });
 
-        return Json(new { orderId = model.OrderId, status = model.Status });
+            if (!string.IsNullOrEmpty(model.Error))
+                return ErrorJson(model.Error);
+
+            //customer can complete 3D Secure if prompted
+            if (cardId > 0 && !string.IsNullOrEmpty(model.PayerActionUrl))
+                return Json(new { redirect = model.PayerActionUrl });
+
+            return Json(new { orderId = model.OrderId, status = model.Status });
+        }
+        finally
+        {
+            ReturnKeyedLock(lockKey, lockEntry, acquired);
+        }
     }
 
     [HttpPost]
@@ -129,34 +221,87 @@ public class PayPalCommercePublicController : BasePublicController
     [HttpPost]
     public async Task<IActionResult> ApproveOrder(string orderId, string liabilityShift)
     {
-        var model = await _modelFactory.PrepareOrderApprovedModelAsync(orderId, liabilityShift);
-        if (model.LoginIsRequired)
-            return Json(new { redirect = Url.RouteUrl(NopRouteNames.General.LOGIN, new { returnUrl = Url.RouteUrl(NopRouteNames.General.CART) }) });
+        if (TryGetCompletedOrderId(orderId, out var existingCompletedOrderId))
+            return Json(new { redirect = Url.RouteUrl(NopRouteNames.Standard.CHECKOUT_COMPLETED, new { orderId = existingCompletedOrderId }) });
 
-        if (!model.CheckoutIsEnabled)
-            return Json(new { redirect = Url.RouteUrl(NopRouteNames.General.CART) });
+        var customer = await _workContext.GetCurrentCustomerAsync();
+        var lockKey = !string.IsNullOrWhiteSpace(orderId)
+            ? $"finalize-order:{orderId.Trim().ToUpperInvariant()}"
+            : $"finalize-customer:{customer?.Id ?? 0}";
 
-        if (!string.IsNullOrEmpty(model.Error))
-            return ErrorJson(model.Error);
-
-        //order is approved but the customer must confirm it before (if not yet completed)
-        if (!model.PayNow)
+        var lockEntry = RentKeyedLock(lockKey);
+        var acquired = false;
+        var incrementedCustomer = false;
+        try
         {
-            return Json(new
+            acquired = await lockEntry.Semaphore.WaitAsync(0);
+            if (!acquired)
             {
-                redirect = Url.RouteUrl(PayPalCommerceDefaults.Route.ConfirmOrder, new { orderId = model.OrderId, liabilityShift = liabilityShift })
-            });
+                // A request for this exact PayPal order is already in progress.
+                // Wait briefly for it to complete so we can redirect cleanly to the same confirmation page without double-charging.
+                var waited = await lockEntry.Semaphore.WaitAsync(TimeSpan.FromSeconds(60));
+                if (waited)
+                {
+                    acquired = true;
+                    if (TryGetCompletedOrderId(orderId, out var completedAfterWait))
+                        return Json(new { redirect = Url.RouteUrl(NopRouteNames.Standard.CHECKOUT_COMPLETED, new { orderId = completedAfterWait }) });
+                }
+
+                return Json(new
+                {
+                    inProgress = true,
+                    message = "Your payment is already being finalized — please keep waiting and don't close this page."
+                });
+            }
+
+            if (TryGetCompletedOrderId(orderId, out var cachedOrderId))
+                return Json(new { redirect = Url.RouteUrl(NopRouteNames.Standard.CHECKOUT_COMPLETED, new { orderId = cachedOrderId }) });
+
+            if (customer is not null)
+            {
+                _activeCustomerFinalizations.AddOrUpdate(customer.Id, 1, (_, count) => count + 1);
+                incrementedCustomer = true;
+            }
+
+            var model = await _modelFactory.PrepareOrderApprovedModelAsync(orderId, liabilityShift);
+            if (model.LoginIsRequired)
+                return Json(new { redirect = Url.RouteUrl(NopRouteNames.General.LOGIN, new { returnUrl = Url.RouteUrl(NopRouteNames.General.CART) }) });
+
+            if (!model.CheckoutIsEnabled)
+                return Json(new { redirect = Url.RouteUrl(NopRouteNames.General.CART) });
+
+            if (!string.IsNullOrEmpty(model.Error))
+                return ErrorJson(model.Error);
+
+            //order is approved but the customer must confirm it before (if not yet completed)
+            if (!model.PayNow)
+            {
+                return Json(new
+                {
+                    redirect = Url.RouteUrl(PayPalCommerceDefaults.Route.ConfirmOrder, new { orderId = model.OrderId, liabilityShift = liabilityShift })
+                });
+            }
+
+            //or pay it right now
+            var completedModel = await _modelFactory.PrepareOrderCompletedModelAsync(orderId, liabilityShift);
+            if (!string.IsNullOrEmpty(completedModel.Error))
+                return ErrorJson(completedModel.Error);
+
+            if (!string.IsNullOrEmpty(completedModel.OrderId))
+                CacheCompletedOrderId(orderId, completedModel.OrderId);
+
+            if (!string.IsNullOrEmpty(completedModel.Warning))
+                _notificationService.ErrorNotification(completedModel.Warning);
+
+            return Json(new { redirect = Url.RouteUrl(NopRouteNames.Standard.CHECKOUT_COMPLETED, new { orderId = completedModel.OrderId }) });
         }
+        finally
+        {
+            if (incrementedCustomer && customer is not null)
+                _activeCustomerFinalizations.AddOrUpdate(customer.Id, 0, (_, count) => Math.Max(0, count - 1));
 
-        //or pay it right now
-        var completedModel = await _modelFactory.PrepareOrderCompletedModelAsync(orderId, liabilityShift);
-        if (!string.IsNullOrEmpty(completedModel.Error))
-            return ErrorJson(completedModel.Error);
-
-        if (!string.IsNullOrEmpty(completedModel.Warning))
-            _notificationService.ErrorNotification(completedModel.Warning);
-
-        return Json(new { redirect = Url.RouteUrl(NopRouteNames.Standard.CHECKOUT_COMPLETED, new { orderId = completedModel.OrderId }) });
+            ReturnKeyedLock(lockKey, lockEntry, acquired);
+        }
     }
 
     public async Task<IActionResult> ConfirmOrder(string orderId, string token, string liabilityShift, bool approve)
@@ -181,34 +326,82 @@ public class PayPalCommercePublicController : BasePublicController
     [HttpPost]
     public async Task<IActionResult> ConfirmOrderPost(string orderId, string orderGuid, string liabilityShift, bool captchaValid)
     {
-        var model = await _modelFactory.PrepareOrderConfirmModelAsync(orderId, orderGuid, null, false);
-        if (model.LoginIsRequired)
-            return RedirectToRoute(NopRouteNames.General.LOGIN, new { returnUrl = Url.RouteUrl(NopRouteNames.General.CART) });
+        if (TryGetCompletedOrderId(orderId, out var existingCompletedOrderId))
+            return RedirectToRoute(NopRouteNames.Standard.CHECKOUT_COMPLETED, new { orderId = existingCompletedOrderId });
 
-        if (!model.CheckoutIsEnabled)
-            return RedirectToRoute(NopRouteNames.General.CART);
+        var customer = await _workContext.GetCurrentCustomerAsync();
+        var lockKey = !string.IsNullOrWhiteSpace(orderId)
+            ? $"finalize-order:{orderId.Trim().ToUpperInvariant()}"
+            : $"finalize-customer:{customer?.Id ?? 0}";
 
-        if (!string.IsNullOrEmpty(model.Error))
-            _notificationService.ErrorNotification(model.Error);
-
-        if (model.DisplayCaptcha && !captchaValid)
+        var lockEntry = RentKeyedLock(lockKey);
+        var acquired = false;
+        var incrementedCustomer = false;
+        try
         {
-            model.Warnings.Add(await _localizationService.GetResourceAsync("Common.WrongCaptchaMessage"));
-            return View("~/Plugins/Payments.PayPalCommerce/Views/Public/ConfirmOrder.cshtml", model);
+            acquired = await lockEntry.Semaphore.WaitAsync(0);
+            if (!acquired)
+            {
+                var waited = await lockEntry.Semaphore.WaitAsync(TimeSpan.FromSeconds(60));
+                if (waited)
+                {
+                    acquired = true;
+                    if (TryGetCompletedOrderId(orderId, out var completedAfterWait))
+                        return RedirectToRoute(NopRouteNames.Standard.CHECKOUT_COMPLETED, new { orderId = completedAfterWait });
+                }
+
+                _notificationService.WarningNotification("Your payment is already being processed. Please check your email for order confirmation before trying again.");
+                return RedirectToRoute(NopRouteNames.General.CART);
+            }
+
+            if (TryGetCompletedOrderId(orderId, out var cachedOrderId))
+                return RedirectToRoute(NopRouteNames.Standard.CHECKOUT_COMPLETED, new { orderId = cachedOrderId });
+
+            if (customer is not null)
+            {
+                _activeCustomerFinalizations.AddOrUpdate(customer.Id, 1, (_, count) => count + 1);
+                incrementedCustomer = true;
+            }
+
+            var model = await _modelFactory.PrepareOrderConfirmModelAsync(orderId, orderGuid, null, false);
+            if (model.LoginIsRequired)
+                return RedirectToRoute(NopRouteNames.General.LOGIN, new { returnUrl = Url.RouteUrl(NopRouteNames.General.CART) });
+
+            if (!model.CheckoutIsEnabled)
+                return RedirectToRoute(NopRouteNames.General.CART);
+
+            if (!string.IsNullOrEmpty(model.Error))
+                _notificationService.ErrorNotification(model.Error);
+
+            if (model.DisplayCaptcha && !captchaValid)
+            {
+                model.Warnings.Add(await _localizationService.GetResourceAsync("Common.WrongCaptchaMessage"));
+                return View("~/Plugins/Payments.PayPalCommerce/Views/Public/ConfirmOrder.cshtml", model);
+            }
+
+            var completedModel = await _modelFactory.PrepareOrderCompletedModelAsync(orderId, liabilityShift);
+
+            if (!string.IsNullOrEmpty(completedModel.Error))
+            {
+                _notificationService.ErrorNotification(completedModel.Error);
+                return View("~/Plugins/Payments.PayPalCommerce/Views/Public/ConfirmOrder.cshtml", model);
+            }
+
+            if (!string.IsNullOrEmpty(completedModel.OrderId))
+                CacheCompletedOrderId(orderId, completedModel.OrderId);
+
+            if (!string.IsNullOrEmpty(completedModel.Warning))
+                _notificationService.ErrorNotification(completedModel.Warning);
+
+            return RedirectToRoute(NopRouteNames.Standard.CHECKOUT_COMPLETED, new { orderId = completedModel.OrderId });
         }
-
-        var completedModel = await _modelFactory.PrepareOrderCompletedModelAsync(orderId, liabilityShift);
-
-        if (!string.IsNullOrEmpty(completedModel.Error))
+        finally
         {
-            _notificationService.ErrorNotification(completedModel.Error);
-            return View("~/Plugins/Payments.PayPalCommerce/Views/Public/ConfirmOrder.cshtml", model);
+            if (incrementedCustomer && customer is not null)
+                _activeCustomerFinalizations.AddOrUpdate(customer.Id, 0, (_, count) => Math.Max(0, count - 1));
+
+            ReturnKeyedLock(lockKey, lockEntry, acquired);
         }
-
-        if (!string.IsNullOrEmpty(completedModel.Warning))
-            _notificationService.ErrorNotification(completedModel.Warning);
-
-        return RedirectToRoute(NopRouteNames.Standard.CHECKOUT_COMPLETED, new { orderId = completedModel.OrderId });
     }
 
     [HttpPost]

@@ -84,7 +84,8 @@ else
             </div>
         </div>
 
-        <div id="card-form-general-error" class="message-error" style="display: none;"></div>
+        <div id="card-form-status-message" role="status" aria-live="polite"></div>
+        <div id="card-form-general-error" class="message-error" role="alert" aria-live="assertive" style="display: none;"></div>
 
         <button id="card-field-submit-button" type="button" class="button-1 confirm-order-next-step-button paypal-button" style="display: none">
             @T("Plugins.Payments.PayPalCommerce.Card.Button")
@@ -94,6 +95,94 @@ else
 
 <script asp-location="Footer">
     var waitingPayPal = false;
+    var isCardSubmitting = false;
+    var cardSubmitSlowTimer = null;
+
+    function showCardStatusMessage(text, isDelayed) {
+        var $status = $('#card-form-status-message');
+        if ($status.length === 0) return;
+        $status.empty();
+        $status.append($('<span class="paypal-status-spinner" aria-hidden="true"></span>'));
+        $status.append($('<span></span>').text(text));
+        $status.toggleClass('paypal-status-delayed', !!isDelayed);
+        $status.addClass('paypal-status-visible');
+    }
+
+    function hideCardStatusMessage() {
+        var $status = $('#card-form-status-message');
+        if ($status.length === 0) return;
+        $status.removeClass('paypal-status-visible paypal-status-delayed').empty();
+    }
+
+    function showCardGeneralError(message) {
+        var $err = $('#card-form-general-error');
+        if ($err.length === 0) {
+            if (message) displayBarNotification(message, 'error', 0);
+            return;
+        }
+        $err.empty();
+        $err.append($('<i class="fa fa-exclamation-circle" aria-hidden="true" style="margin-right: 6px;"></i>'));
+        $err.append($('<span></span>').text(message || 'Unable to process your card. Please check your details or try another card.'));
+        $err.show();
+    }
+
+    function clearCardSubmitTimer() {
+        if (cardSubmitSlowTimer) {
+            clearTimeout(cardSubmitSlowTimer);
+            cardSubmitSlowTimer = null;
+        }
+    }
+
+    function setCardSubmitProcessing(processing, showStatus) {
+        var $btn = $('#card-field-submit-button');
+        clearCardSubmitTimer();
+
+        if (processing) {
+            isCardSubmitting = true;
+            if ($btn.length > 0) {
+                if (!$btn.data('original-label')) {
+                    $btn.data('original-label', $.trim($btn.text()));
+                }
+                $btn.prop('disabled', true)
+                    .attr('aria-disabled', 'true')
+                    .attr('aria-busy', 'true')
+                    .addClass('paypal-button-disabled paypal-button-processing')
+                    .html('<span class="paypal-btn-spinner" aria-hidden="true"></span><span>Processing\u2026 please wait</span>');
+            }
+            $('#card-form-general-error').empty().hide();
+            if (showStatus !== false) {
+                showCardStatusMessage("Processing your payment \u2014 please don't close this page.", false);
+                cardSubmitSlowTimer = setTimeout(function () {
+                    if (isCardSubmitting) {
+                        showCardStatusMessage(
+                            "This is taking longer than usual while your bank or PayPal confirms the payment. Please stay on this page and don't submit again so you aren't charged twice. If nothing changes after another minute, check your email for an order confirmation before trying again.",
+                            true
+                        );
+                    }
+                }, 30000);
+            }
+        } else {
+            isCardSubmitting = false;
+            hideCardStatusMessage();
+            if ($btn.length > 0) {
+                var originalLabel = $btn.data('original-label');
+                if (originalLabel) {
+                    $btn.text(originalLabel);
+                }
+                $btn.prop('disabled', false)
+                    .removeAttr('aria-disabled')
+                    .removeAttr('aria-busy')
+                    .removeClass('paypal-button-disabled paypal-button-processing');
+            }
+        }
+    }
+
+    window.addEventListener('pageshow', function (event) {
+        if (event.persisted) {
+            waitingPayPal = false;
+            setCardSubmitProcessing(false);
+        }
+    });
     $(function () {
         //render PayPal buttons
         var paypalButtonContainer = paypal.Buttons({
@@ -376,82 +465,95 @@ else
 
             //'Pay by card' button click handler
             $('#card-field-submit-button').click(function () {
-                if (waitingPayPal !== false)
+                if (isCardSubmitting || waitingPayPal !== false)
                     return;
 
                 clearAllFieldErrors();
                 var cardId = $('#saved-cards').val();
                 if (cardId > 0) {
-                    $('#card-field-submit-button').prop('disabled', true);
-                    $('#card-field-submit-button').addClass('paypal-button-disabled');
-                    var status = '';
-                    var payerAction = '';
+                    setCardSubmitProcessing(true, true);
 
                     //try to create order, when customer selects one of the saved cards
-                    var orderId = createOrderCallback({ paymentSource: 'card', cardId: cardId });
-
-                    displayAjaxLoading(true);
-                    waitingPayPal = true;
-
-                    //then check whether the customer action is required (3D Secure cases)
-                    var postData = {
-                        placement: '@((int)Model.Placement)',
-                        orderId: orderId
-                    };
-                    addAntiForgeryToken(postData);
-                    $.ajax({
-                        async: false,
-                        type: 'POST',
-                        url: '@(Url.Action("GetOrderStatus", "PayPalCommercePublic"))',
-                        data: postData,
-                        success: function (data, textStatus, jqXHR) {
-                            if (data.error) {
-                                displayBarNotification(data.error, 'error', 0);
-                            } else {
-                                status = data.status;
-                                payerAction = data.payerAction;
-                            }
-                        },
-                        complete: function (jqXHR, textStatus) {
-                            displayAjaxLoading(false);
-                            waitingPayPal = false;
-                        },
-                        error: function (jqXHR, textStatus, errorThrown) {
-                            if (errorThrown) {
-                                displayBarNotification(errorThrown, 'error', 0);
-                            } else {
-                                displayBarNotification(textStatus, 'error', 0);
-                            }
+                    createOrderCallback({ paymentSource: 'card', cardId: cardId }).then(function (orderId) {
+                        if (!orderId) {
+                            setCardSubmitProcessing(false);
+                            return;
                         }
-                    });
 
-                    //approve the order immediately or redirect customer to resolve 3DS contingency
-                    if (status === 'APPROVED' || status === 'COMPLETED') {
-                        approveCallback({ orderID: orderId, liabilityShift: 'YES' });
-                    } else if (status === 'CREATED' || status === 'PAYER_ACTION_REQUIRED') {
-                        if (payerAction) {
-                            setLocation(payerAction);
-                        } else {
-                            displayBarNotification('Order is ' + status, 'error', 0)
-                        }
-                    }
-                    $('#card-field-submit-button').prop('disabled', false);
-                    $('#card-field-submit-button').removeClass('paypal-button-disabled');
-                } else if (cardFields.isEligible()) {
-                    $('#card-field-submit-button').prop('disabled', true);
-                    $('#card-field-submit-button').addClass('paypal-button-disabled');
-
-                    var proceedWithSubmit = function () {
                         displayAjaxLoading(true);
                         waitingPayPal = true;
+
+                        //then check whether the customer action is required (3D Secure cases)
+                        var postData = {
+                            placement: '@((int)Model.Placement)',
+                            orderId: orderId
+                        };
+                        addAntiForgeryToken(postData);
+                        $.ajax({
+                            async: true,
+                            timeout: 45000,
+                            type: 'POST',
+                            url: '@(Url.Action("GetOrderStatus", "PayPalCommercePublic"))',
+                            data: postData,
+                            success: function (data, textStatus, jqXHR) {
+                                displayAjaxLoading(false);
+                                waitingPayPal = false;
+                                if (data.error) {
+                                    setCardSubmitProcessing(false);
+                                    showCardGeneralError(data.error);
+                                    return;
+                                }
+
+                                var status = data.status;
+                                var payerAction = data.payerAction;
+                                //approve the order immediately or redirect customer to resolve 3DS contingency
+                                if (status === 'APPROVED' || status === 'COMPLETED') {
+                                    approveCallback({ orderID: orderId, liabilityShift: 'YES' });
+                                } else if (status === 'CREATED' || status === 'PAYER_ACTION_REQUIRED') {
+                                    if (payerAction) {
+                                        setLocation(payerAction);
+                                    } else {
+                                        setCardSubmitProcessing(false);
+                                        showCardGeneralError('Order is ' + status);
+                                    }
+                                } else {
+                                    setCardSubmitProcessing(false);
+                                    showCardGeneralError('Unable to process this saved card right now. Please try again.');
+                                }
+                            },
+                            error: function (jqXHR, textStatus, errorThrown) {
+                                displayAjaxLoading(false);
+                                waitingPayPal = false;
+                                setCardSubmitProcessing(false);
+                                var msg = textStatus === 'timeout'
+                                    ? 'The payment request timed out before completing. Please try again.'
+                                    : (errorThrown || textStatus || 'Unable to verify card status. Please try again.');
+                                showCardGeneralError(msg);
+                            }
+                        });
+                    }).catch(function (err) {
+                        setCardSubmitProcessing(false);
+                        if (err && err.message && err.message !== 'REDIRECTING') {
+                            showCardGeneralError(err.message);
+                        }
+                    });
+                } else if (cardFields.isEligible()) {
+                    setCardSubmitProcessing(true, false);
+
+                    var proceedWithSubmit = function () {
+                        setCardSubmitProcessing(true, true);
 
                         cardFields.submit().catch(function (error) {
                             displayAjaxLoading(false);
                             waitingPayPal = false;
-                            $('#card-field-submit-button').prop('disabled', false);
-                            $('#card-field-submit-button').removeClass('paypal-button-disabled');
 
-                            var errorMsg = (error && (error.message || error.details?.issue || error.toString())) || '';
+                            var errorMsg = (error && (error.message || (error.details && error.details.issue) || error.toString())) || '';
+                            if (errorMsg === 'REDIRECTING') {
+                                return;
+                            }
+
+                            setCardSubmitProcessing(false);
+
                             var lower = errorMsg.toLowerCase();
                             var handled = false;
 
@@ -473,7 +575,10 @@ else
                             }
 
                             if (!handled) {
-                                $('#card-form-general-error').html('<i class="fa fa-exclamation-circle" style="margin-right: 6px;"></i> ' + (errorMsg || 'Unable to process your card. Please check your details or try another card.')).show();
+                                var friendlyMsg = (!errorMsg || lower.indexOf('request in processing') !== -1)
+                                    ? 'Unable to process your card. Please check your details or try another card.'
+                                    : errorMsg;
+                                showCardGeneralError(friendlyMsg);
                             }
                         });
                     };
@@ -482,8 +587,7 @@ else
                         cardFields.getState().then(function (state) {
                             var hasErrors = validateAllFields(state);
                             if (hasErrors) {
-                                $('#card-field-submit-button').prop('disabled', false);
-                                $('#card-field-submit-button').removeClass('paypal-button-disabled');
+                                setCardSubmitProcessing(false);
                                 return;
                             }
                             proceedWithSubmit();
@@ -567,58 +671,81 @@ else
     }
 
     function createOrderCallback(data, actions) {
-        var orderId = '';
-        if (waitingPayPal !== false)
-            throw new Error('Request in processing');
+        if (waitingPayPal !== false) {
+            return Promise.reject(new Error('A payment request is already in progress. Please wait.'));
+        }
 
         displayAjaxLoading(true);
         waitingPayPal = true;
 
-        //create order
+        //create order asynchronously so browser UI & status updates stay responsive
         var postData = {
             placement: '@((int)Model.Placement)',
-            paymentSource: data.paymentSource,
-            cardId: data.cardId,
+            paymentSource: data && data.paymentSource,
+            cardId: data && data.cardId,
             saveCard: $('#vault').length > 0 && $('#vault').is(':checked')
         };
         addAntiForgeryToken(postData);
-        $.ajax({
-            async: false,
-            type: 'POST',
-            url: '@(Url.Action("CreateOrder", "PayPalCommercePublic"))',
-            data: postData,
-            success: function (data, textStatus, jqXHR) {
-                if (data.error) {
-                    displayBarNotification(data.error, 'error', 0);
-                } else if (data.redirect) {
-                    setLocation(data.redirect);
-                } else {
-                    orderId = data.orderId;
-                }
-            },
-            complete: function (jqXHR, textStatus) {
-                displayAjaxLoading(false);
-                waitingPayPal = false;
-            },
-            error: function (jqXHR, textStatus, errorThrown) {
-                if (errorThrown) {
-                    displayBarNotification(errorThrown, 'error', 0);
-                } else {
-                    displayBarNotification(textStatus, 'error', 0);
-                }
-            }
-        });
 
-        return orderId;
+        return new Promise(function (resolve, reject) {
+            $.ajax({
+                async: true,
+                timeout: 45000,
+                type: 'POST',
+                url: '@(Url.Action("CreateOrder", "PayPalCommercePublic"))',
+                data: postData,
+                success: function (response, textStatus, jqXHR) {
+                    if (response.error) {
+                        if (!isCardSubmitting) {
+                            displayBarNotification(response.error, 'error', 0);
+                        }
+                        reject(new Error(response.error));
+                    } else if (response.redirect) {
+                        setLocation(response.redirect);
+                        reject(new Error('REDIRECTING'));
+                    } else if (response.orderId) {
+                        resolve(response.orderId);
+                    } else {
+                        var fallbackMsg = 'Failed to create PayPal order. Please try again.';
+                        if (!isCardSubmitting) {
+                            displayBarNotification(fallbackMsg, 'error', 0);
+                        }
+                        reject(new Error(fallbackMsg));
+                    }
+                },
+                complete: function (jqXHR, textStatus) {
+                    displayAjaxLoading(false);
+                    waitingPayPal = false;
+                },
+                error: function (jqXHR, textStatus, errorThrown) {
+                    var errMsg = textStatus === 'timeout'
+                        ? 'The payment request timed out before your card was charged. Please try again.'
+                        : (errorThrown || textStatus || 'Unable to start payment. Please try again.');
+                    if (!isCardSubmitting) {
+                        displayBarNotification(errMsg, 'error', 0);
+                    }
+                    reject(new Error(errMsg));
+                }
+            });
+        });
     }
 
     function approveCallback(data, actions) {
         if (data && data.liabilityShift === 'NO') {
-            displayBarNotification('3D Secure contingency is not resolved', 'error', 0);
+            setCardSubmitProcessing(false);
+            var dsMsg = '3D Secure verification could not be completed. Please try again or use another payment method.';
+            if ($('#card-form-general-error').length > 0) {
+                showCardGeneralError(dsMsg);
+            } else {
+                displayBarNotification(dsMsg, 'error', 0);
+            }
             return actions && typeof actions.reject === 'function' ? actions.reject() : Promise.reject();
         }
         displayAjaxLoading(true);
         waitingPayPal = true;
+        if (isCardSubmitting) {
+            showCardStatusMessage("Confirming your payment \u2014 please don't close this page.", false);
+        }
 
         var postData = {
             orderId: data.orderID ?? data.orderId,
@@ -629,31 +756,48 @@ else
         return new Promise(function (resolve, reject) {
             $.ajax({
                 async: true,
+                timeout: 90000,
                 type: 'POST',
                 url: '@(Url.Action("ApproveOrder", "PayPalCommercePublic"))',
                 data: postData,
-                success: function (data, textStatus, jqXHR) {
-                    if (data.redirect) {
-                        setLocation(data.redirect);
+                success: function (response, textStatus, jqXHR) {
+                    if (response.redirect) {
+                        clearCardSubmitTimer();
+                        setLocation(response.redirect);
+                        resolve();
+                    } else if (response.inProgress) {
+                        showCardStatusMessage(
+                            response.message || "Your payment is already being finalized \u2014 please keep waiting and don't close this page.",
+                            true
+                        );
                         resolve();
                     } else {
                         displayAjaxLoading(false);
                         waitingPayPal = false;
-                        if (data.error) {
-                            displayBarNotification(data.error, 'error', 0);
+                        setCardSubmitProcessing(false);
+                        var errMsg = response.error || 'There was an issue finalizing your payment. Please try again.';
+                        if ($('#card-form-general-error').length > 0) {
+                            showCardGeneralError(errMsg);
+                        } else {
+                            displayBarNotification(errMsg, 'error', 0);
                         }
-                        setLocation('@Url.RouteUrl(NopRouteNames.General.CART)');
                         resolve();
                     }
                 },
                 error: function (jqXHR, textStatus, errorThrown) {
                     displayAjaxLoading(false);
                     waitingPayPal = false;
-                    var errText = errorThrown || textStatus;
-                    if (errText) {
+                    clearCardSubmitTimer();
+                    var errText = textStatus === 'timeout'
+                        ? "We didn't receive a response in time while confirming your payment. Please check your email for an order confirmation before trying again so you aren't charged twice."
+                        : (errorThrown || textStatus || "We lost connection while confirming your payment. Please check your email for an order confirmation before trying again.");
+                    setCardSubmitProcessing(false);
+                    if ($('#card-form-general-error').length > 0) {
+                        showCardGeneralError(errText);
+                    } else {
                         displayBarNotification(errText, 'error', 0);
                     }
-                    reject(new Error(errText || 'Approve error'));
+                    reject(new Error(errText));
                 }
             });
         });
@@ -705,12 +849,10 @@ else
     }
 
     function errorCallback(err) {
-        if (err && err.message && err.message.indexOf('Expected an order id to be passed') !== -1) {
-            return;
-        }
         if (!err) return;
         var msg = (typeof err === 'string') ? err : (err.message || '');
-        if (msg.indexOf('Expected an order id to be passed') !== -1 ||
+        if (msg === 'REDIRECTING' ||
+            msg.indexOf('Expected an order id to be passed') !== -1 ||
             msg.indexOf('postMessage') !== -1 ||
             msg.indexOf('approveCallback') !== -1 ||
             msg.indexOf('No ack for postMessage') !== -1 ||
@@ -719,11 +861,15 @@ else
             console.warn('PayPal non-critical error suppressed:', msg);
             return;
         }
+        if (isCardSubmitting) {
+            setCardSubmitProcessing(false);
+        }
         var userFriendlyMessage = msg;
         if (userFriendlyMessage.indexOf('Error:') === 0 || 
             userFriendlyMessage.indexOf('https://') !== -1 || 
             userFriendlyMessage.indexOf('window') !== -1 ||
-            userFriendlyMessage.indexOf('{') !== -1) {
+            userFriendlyMessage.indexOf('{') !== -1 ||
+            userFriendlyMessage.toLowerCase().indexOf('request in processing') !== -1) {
             userFriendlyMessage = '@T("Plugins.Payments.PayPalCommerce.Order.Error")';
             if (!userFriendlyMessage || userFriendlyMessage.indexOf('Plugins.Payments.PayPalCommerce') !== -1) {
                 userFriendlyMessage = 'There was an issue processing your PayPal payment. Please try again or contact us.';
@@ -751,7 +897,7 @@ else
                 }
             }
             if ($('#card-form-general-error').length > 0) {
-                $('#card-form-general-error').html('<i class="fa fa-exclamation-circle" style="margin-right: 6px;"></i> ' + (userFriendlyMessage || 'Unable to process card.')).show();
+                showCardGeneralError(userFriendlyMessage || 'Unable to process card.');
                 return;
             }
         }

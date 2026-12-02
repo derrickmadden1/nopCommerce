@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using Microsoft.Net.Http.Headers;
 using Newtonsoft.Json;
 using Nop.Core;
@@ -6,6 +6,7 @@ using Nop.Plugin.Payments.PayPalCommerce.Services.Api;
 using Nop.Plugin.Payments.PayPalCommerce.Services.Api.Authentication;
 using Nop.Plugin.Payments.PayPalCommerce.Services.Api.Models;
 using Nop.Plugin.Payments.PayPalCommerce.Services.Api.Onboarding;
+using Nop.Plugin.Payments.PayPalCommerce.Services.Api.Orders;
 
 namespace Nop.Plugin.Payments.PayPalCommerce.Services;
 
@@ -121,7 +122,13 @@ public class PayPalCommerceHttpClient
         requestMessage.Headers.Add(HeaderNames.UserAgent, PayPalCommerceDefaults.UserAgent);
         requestMessage.Headers.Add(HeaderNames.Accept, MimeTypes.ApplicationJson);
         requestMessage.Headers.Add(PayPalCommerceDefaults.PartnerHeader.Name, PayPalCommerceDefaults.PartnerHeader.Value);
-        requestMessage.Headers.Add("PayPal-Request-Id", Guid.NewGuid().ToString());
+        var requestId = request switch
+        {
+            CreateCaptureRequest captureRequest when !string.IsNullOrEmpty(captureRequest.OrderId) => $"nop-capture-{captureRequest.OrderId}",
+            CreateAuthorizationRequest authorizationRequest when !string.IsNullOrEmpty(authorizationRequest.OrderId) => $"nop-auth-{authorizationRequest.OrderId}",
+            _ => Guid.NewGuid().ToString()
+        };
+        requestMessage.Headers.Add("PayPal-Request-Id", requestId);
         requestMessage.Headers.Add("Prefer", "return=representation");
 
         //execute the request and get a result
