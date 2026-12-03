@@ -48,7 +48,7 @@
 
                 @if (Model.PaymentMethods.Count > 0)
                 {
-                    <div class="method-grid-modern" id="payment-method-grid-modern">
+                    <div class="method-grid-modern" id="payment-method-grid-modern" role="radiogroup" aria-label="@T("Checkout.SelectPaymentMethod")">
                         @for (var i = 0; i < Model.PaymentMethods.Count; i++)
                         {
                             var paymentMethod = Model.PaymentMethods[i];
@@ -57,28 +57,33 @@
                             {
                                 paymentMethodName = T("Checkout.SelectPaymentMethod.MethodAndFee", paymentMethodName, paymentMethod.Fee).Text;
                             }
-                            
-                            <div class="method-card-modern payment-card @(paymentMethod.Selected ? "selected" : "")">
+
+                            <label for="paymentmethod_@(i)" class="method-card-modern payment-card @(paymentMethod.Selected ? "selected" : "")">
                                 <input id="paymentmethod_@(i)" type="radio" name="paymentmethod" value="@(paymentMethod.PaymentMethodSystemName)" checked="@paymentMethod.Selected" />
-                                <label for="paymentmethod_@(i)" class="method-content">
-                                    <div class="method-info">
+                                <span class="method-content">
+                                    <span class="method-info">
                                         @if (!string.IsNullOrEmpty(paymentMethod.LogoUrl))
                                         {
-                                            <div class="payment-logo-modern">
+                                            <span class="payment-logo-modern">
                                                 <img src="@paymentMethod.LogoUrl" alt="@paymentMethodName" />
-                                            </div>
+                                            </span>
                                         }
-                                        <div class="method-name">@paymentMethodName</div>
+                                        <span class="method-name-row">
+                                            <span class="method-name">@paymentMethodName</span>
+                                            <span class="method-selected-badge" aria-hidden="true">Selected</span>
+                                        </span>
                                         @if (!string.IsNullOrEmpty(paymentMethod.Description))
                                         {
-                                            <div class="method-description">@paymentMethod.Description</div>
+                                            <span class="method-description">@paymentMethod.Description</span>
                                         }
-                                    </div>
-                                    <div class="method-select-icon">
-                                        <i class="fas fa-check-circle"></i>
-                                    </div>
-                                </label>
-                            </div>
+                                    </span>
+                                    <span class="method-select-icon" aria-hidden="true">
+                                        <span class="method-radio-indicator">
+                                            <i class="fas fa-check"></i>
+                                        </span>
+                                    </span>
+                                </span>
+                            </label>
                         }
                     </div>
 
@@ -94,15 +99,6 @@
 
                             $('#payment-method-grid-modern').on('change', 'input[type="radio"]', function() {
                                 syncPaymentSelection();
-                            });
-
-                            $('#payment-method-grid-modern').on('click', '.method-card-modern', function(e) {
-                                var $radio = $(this).find('input[type="radio"]');
-                                if (!$(e.target).is('input[type="radio"]')) {
-                                    $radio.prop('checked', true);
-                                }
-                                syncPaymentSelection();
-                                $radio.trigger('change');
                             });
 
                             syncPaymentSelection();

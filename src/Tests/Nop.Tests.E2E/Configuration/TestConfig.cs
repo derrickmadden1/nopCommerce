@@ -44,6 +44,9 @@ public class PayPalSettings
     public string SandboxBuyerEmail { get; set; } = "";
     public string SandboxBuyerPassword { get; set; } = "";
     public string PayLaterProductSlug { get; set; } = "chamomile-and-calendula-face-and-body-balm";
+    public string SandboxCardNumber { get; set; } = "";
+    public string SandboxCardExpiry { get; set; } = "12/29";
+    public string SandboxCardCvv { get; set; } = "123";
 }
 
 public static class TestConfig
@@ -80,6 +83,10 @@ public static class TestConfig
         var envPayPalPassword = Environment.GetEnvironmentVariable("PAYPAL_SANDBOX_BUYER_PASSWORD");
         if (!string.IsNullOrWhiteSpace(envPayPalPassword))
             settings.PayPal.SandboxBuyerPassword = envPayPalPassword;
+
+        var envPayPalCard = Environment.GetEnvironmentVariable("PAYPAL_SANDBOX_CARD_NUMBER");
+        if (!string.IsNullOrWhiteSpace(envPayPalCard))
+            settings.PayPal.SandboxCardNumber = envPayPalCard;
 
         return settings;
     }

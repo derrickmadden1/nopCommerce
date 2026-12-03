@@ -282,8 +282,8 @@ public class PayPalSandboxCheckoutFlow : BaseCheckoutFlow
 
             if (FundingSource == PayPalFundingSource.PayLater)
             {
-                // Click the label or input for the active credit offer ("Pay Later" / "Pay in 30 Days")
-                var creditOfferRadio = paypalPage.Locator("input[id^='credit-offer']:not([disabled])").First;
+                // Click the label or input for the active credit offer ("Pay Later" / "Pay in 3" / "Pay in 30 Days")
+                var creditOfferRadio = paypalPage.Locator("input[id^='credit-offer']:not([disabled]), input[id*='pay-in-3' i]:not([disabled]), input[id*='paylater' i]:not([disabled])").First;
                 if (await creditOfferRadio.CountAsync() > 0)
                 {
                     var radioId = await creditOfferRadio.GetAttributeAsync("id") ?? "";
@@ -314,6 +314,16 @@ public class PayPalSandboxCheckoutFlow : BaseCheckoutFlow
                     }", radioId);
 
                     await Task.Delay(2000);
+                }
+                else
+                {
+                    var payIn3Option = paypalPage.Locator("label:has-text('Pay in 3'), [role='radio']:has-text('Pay in 3'), label:has-text('Pay in 30')").First;
+                    if (await payIn3Option.CountAsync() > 0 && await payIn3Option.IsVisibleAsync())
+                    {
+                        TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Clicking Pay Later fallback option ('Pay in 3')");
+                        await payIn3Option.ClickAsync(new() { Force = true });
+                        await Task.Delay(2000);
+                    }
                 }
             }
             else if (FundingSource == PayPalFundingSource.Card)
@@ -388,6 +398,7 @@ public class PayPalSandboxCheckoutFlow : BaseCheckoutFlow
                 // Handle subsequent multi-step screens for Pay Later (Screen 2: Loan overview, Screen 3: Details & Agreement)
                 var lastActionTime = DateTime.UtcNow;
                 var maxApprovalDuration = DateTime.UtcNow;
+                var linkCardAttempts = 0;
                 while (!paypalPage.IsClosed && DateTime.UtcNow - lastActionTime < TimeSpan.FromSeconds(60) && DateTime.UtcNow - maxApprovalDuration < TimeSpan.FromMinutes(6))
                 {
                     try
@@ -687,68 +698,41 @@ public class PayPalSandboxCheckoutFlow : BaseCheckoutFlow
                     // Case 2B: Link a card screen ("Link a card")
                     else if (screenText.Contains("Link a card") || (screenText.Contains("Card number") && await targetFrame.Locator("button:has-text('Link Card'), button:has-text('Link')").CountAsync() > 0))
                     {
-                        TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] On 'Link a card' screen, filling test debit card details");
+                        linkCardAttempts++;
+                        if (linkCardAttempts > 3)
+                        {
+                            throw new InvalidOperationException($"PayPal Pay Later 'Link a card' screen did not accept test debit card after 3 attempts. Screen text: {screenText.Replace('\r', ' ').Replace('\n', ' ')}");
+                        }
+
+                        TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] On 'Link a card' screen (attempt {linkCardAttempts}), filling test UK debit card details");
                         lastActionTime = DateTime.UtcNow;
 
                         try
                         {
-                            // 1. Locate inputs directly via their specific PPUI attributes/IDs or index
-                            var cardNumInp = targetFrame.Locator("#text-input-card_number, input[name='card_number'], input[data-testid='cardnumber-input-field']").First;
+                            // 1. Locate inputs via PPUI attributes/labels or fallback to visible text inputs
+                            var cardNumInp = targetFrame.Locator("#text-input-card_number, input[name='card_number'], input[data-testid='cardnumber-input-field'], input[autocomplete='cc-number'], input[aria-label*='Card number' i]").First;
                             if (await cardNumInp.CountAsync() == 0 || !await cardNumInp.IsVisibleAsync())
                                 cardNumInp = targetFrame.Locator("input:not([type='hidden']):not([type='checkbox']):not([type='radio'])").Nth(0);
 
-                            if (await cardNumInp.CountAsync() > 0 && await cardNumInp.IsVisibleAsync())
-                            {
-                                var testDebitCard = GenerateTestDebitCard();
-                                TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Filling Card Number (Generated Visa Debit: {testDebitCard})");
-                                await cardNumInp.FocusAsync();
-                                await cardNumInp.ClickAsync(new() { Force = true });
-                                await cardNumInp.PressAsync("ControlOrMeta+A");
-                                await cardNumInp.PressAsync("Backspace");
-                                try
-                                {
-                                    await targetFrame.EvaluateAsync(@"(sel) => {
-                                        const el = document.querySelector(sel);
-                                        if (el) {
-                                            el.value = '';
-                                            el.dispatchEvent(new Event('input', { bubbles: true }));
-                                        }
-                                    }", "#text-input-card_number");
-                                }
-                                catch { }
-                                await cardNumInp.PressSequentiallyAsync(testDebitCard, new() { Delay = 40 });
-                                await Task.Delay(300);
-                            }
-
-                            var expInp = targetFrame.Locator("#text-input-expiration_date, input[name='expiration_date'], input[id*='exp' i], input[name*='exp' i]").First;
+                            var expInp = targetFrame.Locator("#text-input-expiration_date, input[name='expiration_date'], input[autocomplete='cc-exp'], input[aria-label*='Expiry' i], input[id*='exp' i], input[name*='exp' i]").First;
                             if (await expInp.CountAsync() == 0 || !await expInp.IsVisibleAsync())
                                 expInp = targetFrame.Locator("input:not([type='hidden']):not([type='checkbox']):not([type='radio'])").Nth(1);
 
-                            if (await expInp.CountAsync() > 0 && await expInp.IsVisibleAsync())
-                            {
-                                TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Filling Expiry (1228)");
-                                await expInp.FocusAsync();
-                                await expInp.ClickAsync(new() { Force = true });
-                                await expInp.PressAsync("ControlOrMeta+A");
-                                await expInp.PressAsync("Backspace");
-                                await expInp.PressSequentiallyAsync("1228", new() { Delay = 40 });
-                                await Task.Delay(300);
-                            }
-
-                            var cvvInp = targetFrame.Locator("#text-input-cvv, input[name='cvv'], input[id*='cvv' i], input[name*='cvv' i]").First;
+                            var cvvInp = targetFrame.Locator("#text-input-cvv, input[name='cvv'], input[autocomplete='cc-csc'], input[aria-label*='CVV' i], input[id*='cvv' i], input[name*='cvv' i]").First;
                             if (await cvvInp.CountAsync() == 0 || !await cvvInp.IsVisibleAsync())
                                 cvvInp = targetFrame.Locator("input:not([type='hidden']):not([type='checkbox']):not([type='radio'])").Nth(2);
 
-                            if (await cvvInp.CountAsync() > 0 && await cvvInp.IsVisibleAsync())
-                            {
-                                TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Filling CVV (123)");
-                                await cvvInp.FocusAsync();
-                                await cvvInp.ClickAsync(new() { Force = true });
-                                await cvvInp.PressAsync("ControlOrMeta+A");
-                                await cvvInp.PressAsync("Backspace");
-                                await cvvInp.PressSequentiallyAsync("123", new() { Delay = 40 });
-                                await Task.Delay(500);
-                            }
+                            var testDebitCard = GenerateTestDebitCard();
+                            var cardVal = await FillReactMaskedInputAsync(cardNumInp, testDebitCard, expectedDigits: testDebitCard);
+                            TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Card Number filled -> '{cardVal}' (target: {testDebitCard})");
+
+                            var expVal = await FillReactMaskedInputAsync(expInp, "12/29", expectedDigits: "1229", fallbackValue: "1229");
+                            TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Expiry filled -> '{expVal}'");
+
+                            var cvvVal = await FillReactMaskedInputAsync(cvvInp, "123", expectedDigits: "123");
+                            TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] CVV filled -> '{cvvVal}'");
+
+                            await Task.Delay(500);
 
                             // 2. Click 'Link Card' button
                             var linkBtn = targetFrame.Locator("button:has-text('Link Card'), button:has-text('Link card'), button:has-text('Link'), [role='button']:has-text('Link Card'), [role='button']:has-text('Link')").Last;
@@ -1132,10 +1116,59 @@ public class PayPalSandboxCheckoutFlow : BaseCheckoutFlow
         }
     }
 
+    private static async Task<string> FillReactMaskedInputAsync(ILocator input, string primaryValue, string expectedDigits, string? fallbackValue = null)
+    {
+        if (await input.CountAsync() == 0 || !await input.IsVisibleAsync())
+            return string.Empty;
+
+        static string DigitsOnly(string s) => new(s.Where(char.IsDigit).ToArray());
+
+        // 1. Try Playwright atomic FillAsync (compatible with React controlled masked inputs)
+        await input.ClickAsync(new() { Force = true });
+        await input.FillAsync(string.Empty);
+        await input.FillAsync(primaryValue);
+        await Task.Delay(200);
+        var actual = await input.InputValueAsync();
+        if (DigitsOnly(actual) == expectedDigits)
+            return actual;
+
+        // 2. Try fallback format (e.g., "1229" if "12/29" wasn't accepted directly)
+        if (!string.IsNullOrEmpty(fallbackValue))
+        {
+            await input.FillAsync(string.Empty);
+            await input.FillAsync(fallbackValue);
+            await Task.Delay(200);
+            actual = await input.InputValueAsync();
+            if (DigitsOnly(actual) == expectedDigits)
+                return actual;
+        }
+
+        // 3. Fallback: React native value setter + InputEvent
+        await input.EvaluateAsync(@"(el, val) => {
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+            if (setter) setter.call(el, val);
+            else el.value = val;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+        }", fallbackValue ?? primaryValue);
+        await Task.Delay(200);
+        actual = await input.InputValueAsync();
+        if (DigitsOnly(actual) == expectedDigits)
+            return actual;
+
+        // 4. Final fallback: clear via FillAsync("") then type directly with zero delay
+        await input.ClickAsync(new() { Force = true });
+        await input.FillAsync(string.Empty);
+        await input.PressSequentiallyAsync(fallbackValue ?? primaryValue, new() { Delay = 0 });
+        await Task.Delay(200);
+        return await input.InputValueAsync();
+    }
+
     private static string GenerateTestDebitCard()
     {
         var rng = new Random();
-        var prefixes = new[] { "401288", "492900", "453200", "415928" };
+        // UK Visa Debit BINs (Barclays / UK Debit) for PayPal UK Pay Later autopay eligibility
+        var prefixes = new[] { "492900", "453978", "415928" };
         var prefix = prefixes[rng.Next(prefixes.Length)];
         var digits = new int[16];
         for (int i = 0; i < prefix.Length; i++)
