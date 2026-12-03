@@ -350,34 +350,69 @@ public class PayPalCheckoutTests : CheckoutTestBase
             Assert.Ignore("Skipping PayPal CardFields sandbox test because #card-field-submit-button is not visible.");
         }
 
-        await FillPayPalHostedCardFieldsAsync(Page, GenerateLuhnVisaCard(), "12/29", "123", "Test Buyer");
-
-        await submitBtn.ClickAsync();
-
-        // Confirm processing state appears without triggering the old 'Request in processing' error
-        var statusBanner = Page.Locator("#card-form-status-message");
-        try
+        // Build candidate list of PayPal Sandbox 3DS frictionless/stand-in test cards (all documented as LiabilityShift=POSSIBLE).
+        // If configured, prefer Settings.PayPal.SandboxCardNumber first; fall back if PayPal Sandbox temporarily blocks a public card with PAYER_CANNOT_PAY.
+        var candidateCards = new List<string>();
+        if (!string.IsNullOrWhiteSpace(Settings.PayPal.SandboxCardNumber))
+            candidateCards.Add(Settings.PayPal.SandboxCardNumber);
+        candidateCards.AddRange(new[]
         {
-            await statusBanner.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5000 });
-        }
-        catch
-        {
-            // Fast completion may already be navigating away
-        }
+            "5329879707824603", // PayPal official 3DS frictionless Mastercard (Enrollment=Y, Auth=Y, LiabilityShift=POSSIBLE)
+            "5329879715396727", // PayPal official 3DS attempts stand-in Mastercard (Enrollment=Y, Auth=A, LiabilityShift=POSSIBLE)
+            "4868719581920723", // PayPal official 3DS attempts stand-in Visa (Enrollment=Y, Auth=A, LiabilityShift=POSSIBLE)
+            "4868719196829038"  // PayPal official 3DS frictionless Visa (Enrollment=Y, Auth=Y, LiabilityShift=POSSIBLE)
+        });
 
+        var expiry = string.IsNullOrWhiteSpace(Settings.PayPal.SandboxCardExpiry) ? "12/29" : Settings.PayPal.SandboxCardExpiry;
+        var cvv = string.IsNullOrWhiteSpace(Settings.PayPal.SandboxCardCvv) ? "123" : Settings.PayPal.SandboxCardCvv;
         var errorBox = Page.Locator("#card-form-general-error");
-        if (await errorBox.IsVisibleAsync())
+        var statusBanner = Page.Locator("#card-form-status-message");
+        string? lastError = null;
+        var navigatedToNextStep = false;
+
+        foreach (var cardNumber in candidateCards.Distinct())
         {
-            var errText = (await errorBox.InnerTextAsync()).Trim();
-            Assert.That(errText, Does.Not.Contain("Request in processing").IgnoreCase,
-                $"CardFields submission regressed to self-blocking error: '{errText}'");
+            TestContext.WriteLine($"[PayPal CardFields] Trying sandbox 3DS test card ending in {cardNumber[^4..]}");
+            await FillPayPalHostedCardFieldsAsync(Page, cardNumber, expiry, cvv, "Test Buyer");
+            await submitBtn.ClickAsync();
+
+            try
+            {
+                await statusBanner.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5000 });
+            }
+            catch
+            {
+                // Fast completion may already be navigating away
+            }
+
+            var navigationTask = Page.WaitForURLAsync(
+                url => url.Contains("/checkout/completed", StringComparison.OrdinalIgnoreCase) ||
+                       url.Contains("ConfirmOrder", StringComparison.OrdinalIgnoreCase),
+                new() { Timeout = 60000 });
+            var errorTask = errorBox.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 60000 });
+
+            var winner = await Task.WhenAny(navigationTask, errorTask);
+            if (winner == navigationTask && navigationTask.IsCompletedSuccessfully)
+            {
+                await navigationTask;
+                navigatedToNextStep = true;
+                break;
+            }
+
+            lastError = (await errorBox.InnerTextAsync()).Trim();
+            Assert.That(lastError, Does.Not.Contain("Request in processing").IgnoreCase,
+                $"CardFields submission regressed to self-blocking error: '{lastError}'");
+
+            TestContext.WriteLine($"[PayPal CardFields] Card ending in {cardNumber[^4..]} returned inline error: '{lastError}'");
+            // Confirm button recovered and re-enabled cleanly before trying the next candidate card
+            await submitBtn.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 10000 });
+            Assert.That(await submitBtn.IsEnabledAsync(), Is.True, "Pay now button should re-enable after card error.");
         }
 
-        // Wait for either ConfirmOrder (if SkipOrderConfirmPage=false) or CheckoutCompleted
-        await Page.WaitForURLAsync(
-            url => url.Contains("/checkout/completed", StringComparison.OrdinalIgnoreCase) ||
-                   url.Contains("ConfirmOrder", StringComparison.OrdinalIgnoreCase),
-            new() { Timeout = 60000 });
+        if (!navigatedToNextStep)
+        {
+            Assert.Fail($"PayPal CardFields payment failed inline on payment-info page across all sandbox test cards. Last error: '{lastError}'");
+        }
 
         if (Page.Url.Contains("ConfirmOrder", StringComparison.OrdinalIgnoreCase))
         {
@@ -422,9 +457,8 @@ public class PayPalCheckoutTests : CheckoutTestBase
             Assert.Ignore("Skipping PayPal CardFields timeout test because #card-field-submit-button is not visible.");
         }
 
-        // Install Playwright fake clock after PayPal SDK has finished rendering, then trigger processing state and advance 31s
-        await Page.Clock.InstallAsync();
-        await Page.EvaluateAsync("() => setCardSubmitProcessing(true, true)");
+        // Override timeout threshold to 1s for fast deterministic verification of the real setTimeout transition
+        await Page.EvaluateAsync("() => { window.paypalCardSlowTimeoutMs = 1000; setCardSubmitProcessing(true, true); }");
 
         var statusBanner = Page.Locator("#card-form-status-message");
         await statusBanner.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5000 });
@@ -434,13 +468,14 @@ public class PayPalCheckoutTests : CheckoutTestBase
         Assert.That(initialClass, Does.Not.Contain("paypal-status-delayed"));
         Assert.That(initialText, Does.Contain("Processing your payment").IgnoreCase);
 
-        await Page.Clock.FastForwardAsync(31000);
+        await Page.Locator("#card-form-status-message.paypal-status-delayed")
+            .WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5000 });
 
         var delayedClass = await statusBanner.GetAttributeAsync("class") ?? string.Empty;
         var delayedText = (await statusBanner.InnerTextAsync()).Trim();
         Assert.Multiple(() =>
         {
-            Assert.That(delayedClass, Does.Contain("paypal-status-delayed"), "Status banner should switch to delayed amber styling after 30 seconds.");
+            Assert.That(delayedClass, Does.Contain("paypal-status-delayed"), "Status banner should switch to delayed amber styling after the slow-payment timeout.");
             Assert.That(delayedText, Does.Contain("taking longer than usual").IgnoreCase);
             Assert.That(delayedText, Does.Contain("charged twice").IgnoreCase);
             Assert.That(delayedText, Does.Contain("email").IgnoreCase);
@@ -449,26 +484,29 @@ public class PayPalCheckoutTests : CheckoutTestBase
 
     private static async Task FillPayPalHostedCardFieldsAsync(IPage page, string cardNumber, string expiry, string cvv, string cardholderName)
     {
+        // PayPal CardFields mounts a hidden prerender iframe alongside the visible active iframe; scope strictly inside each container
+        const string activeIframeSelector = "iframe.component-frame:not(.invisible), iframe:not([name*='prerender'])";
+
         var nameContainer = page.Locator("#card-name-field-container");
         if (await nameContainer.IsVisibleAsync())
         {
-            var nameInput = page.FrameLocator("#card-name-field-container iframe").Locator("input").First;
+            var nameInput = nameContainer.Locator(activeIframeSelector).First.ContentFrame.Locator("input").First;
             await nameInput.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 15000 });
             await nameInput.ClickAsync();
             await nameInput.FillAsync(cardholderName);
         }
 
-        var numberInput = page.FrameLocator("#card-number-field-container iframe").Locator("input").First;
+        var numberInput = page.Locator("#card-number-field-container").Locator(activeIframeSelector).First.ContentFrame.Locator("input").First;
         await numberInput.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 15000 });
         await numberInput.ClickAsync();
         await numberInput.FillAsync(cardNumber);
 
-        var expiryInput = page.FrameLocator("#card-expiry-field-container iframe").Locator("input").First;
+        var expiryInput = page.Locator("#card-expiry-field-container").Locator(activeIframeSelector).First.ContentFrame.Locator("input").First;
         await expiryInput.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 15000 });
         await expiryInput.ClickAsync();
         await expiryInput.FillAsync(expiry);
 
-        var cvvInput = page.FrameLocator("#card-cvv-field-container iframe").Locator("input").First;
+        var cvvInput = page.Locator("#card-cvv-field-container").Locator(activeIframeSelector).First.ContentFrame.Locator("input").First;
         await cvvInput.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 15000 });
         await cvvInput.ClickAsync();
         await cvvInput.FillAsync(cvv);

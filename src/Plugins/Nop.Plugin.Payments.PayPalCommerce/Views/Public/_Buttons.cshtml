@@ -564,6 +564,9 @@ else
             $('#card-form-general-error').empty().hide();
             if (showStatus !== false) {
                 showCardStatusMessage("Processing your payment \u2014 please don't close this page.", false);
+                var slowTimeoutMs = (typeof window.paypalCardSlowTimeoutMs === 'number' && window.paypalCardSlowTimeoutMs > 0)
+                    ? window.paypalCardSlowTimeoutMs
+                    : 30000;
                 cardSubmitSlowTimer = setTimeout(function () {
                     if (isCardSubmitting) {
                         showCardStatusMessage(
@@ -571,7 +574,7 @@ else
                             true
                         );
                     }
-                }, 30000);
+                }, slowTimeoutMs);
             }
         } else {
             isCardSubmitting = false;
@@ -1001,7 +1004,7 @@ else
                             var lower = errorMsg.toLowerCase();
                             var handled = false;
 
-                            if (lower.indexOf('number') !== -1 || lower.indexOf('card number') !== -1 || lower.indexOf('invalid_number') !== -1 || lower.indexOf('card_number') !== -1) {
+                            if (lower.indexOf('card_number') !== -1 || lower.indexOf('card number') !== -1 || lower.indexOf('invalid_number') !== -1) {
                                 showFieldError('cardNumberField', 'The card number is invalid or could not be processed.');
                                 handled = true;
                             }
@@ -1013,15 +1016,20 @@ else
                                 showFieldError('cardExpiryField', 'The card is expired or expiration date is invalid.');
                                 handled = true;
                             }
-                            if (lower.indexOf('name') !== -1 || lower.indexOf('invalid_name') !== -1) {
+                            if (lower.indexOf('cardholder') !== -1 || lower.indexOf('card_name') !== -1 || lower.indexOf('invalid_name') !== -1 || lower.indexOf('name_required') !== -1) {
                                 showFieldError('cardNameField', 'The cardholder name is invalid.');
                                 handled = true;
                             }
 
                             if (!handled) {
-                                var friendlyMsg = (!errorMsg || lower.indexOf('request in processing') !== -1)
-                                    ? 'Unable to process your card. Please check your details or try another card.'
-                                    : errorMsg;
+                                var friendlyMsg;
+                                if (lower.indexOf('payer_cannot_pay') !== -1 || lower.indexOf('instrument_declined') !== -1) {
+                                    friendlyMsg = 'Your card could not be processed for this transaction. Please check your card details or try another card or payment method.';
+                                } else if (!errorMsg || lower.indexOf('request in processing') !== -1 || errorMsg.indexOf('{') !== -1) {
+                                    friendlyMsg = 'Unable to process your card. Please check your details or try another card.';
+                                } else {
+                                    friendlyMsg = errorMsg;
+                                }
                                 showCardGeneralError(friendlyMsg);
                             }
                         });

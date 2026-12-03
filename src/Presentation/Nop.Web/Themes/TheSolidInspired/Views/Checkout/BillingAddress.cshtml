@@ -213,6 +213,11 @@
                         .text(item.text)
                         .on('click', function (e) {
                             e.preventDefault();
+                            try {
+                                item.$field[0].focus({ preventScroll: true });
+                            } catch (err) {
+                                item.$field.trigger('focus');
+                            }
                             var $row = item.$field.closest('.inputs');
                             scrollToElement($row.length > 0 ? $row : item.$field, item.$field);
                         });
@@ -262,19 +267,15 @@
             }
         });
 
-        // Refresh or hide the summary as the customer fixes fields
-        $form.on('input change blur', 'input, select, textarea', function () {
+        // Refresh or hide the summary as the customer fixes fields (collect from DOM so single-field validation doesn't wipe other errors or destroy summary links on blur)
+        $form.on('input change', 'input, select, textarea', function () {
             if (!$summary.is(':visible')) return;
-            var $el = $(this);
             var v = $form.data('validator');
             if (v && typeof v.element === 'function') {
                 v.element(this);
-                var items = collectErrors(v);
-                renderErrorSummary(items, false);
-            } else {
-                var items = collectErrors(null);
-                renderErrorSummary(items, false);
             }
+            var items = collectErrors(null);
+            renderErrorSummary(items, false);
         });
 
         // Handle server-side validation errors on page reload

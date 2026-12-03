@@ -234,6 +234,11 @@
                         .text(item.text)
                         .on('click', function (e) {
                             e.preventDefault();
+                            try {
+                                item.$field[0].focus({ preventScroll: true });
+                            } catch (err) {
+                                item.$field.trigger('focus');
+                            }
                             var $row = item.$field.closest('.inputs');
                             scrollToElement($row.length > 0 ? $row : item.$field, item.$field);
                         });
@@ -282,15 +287,13 @@
             }
         });
 
-        $form.on('input change blur', 'input, select, textarea', function () {
+        $form.on('input change', 'input, select, textarea', function () {
             if (!$summary.is(':visible')) return;
             var v = $form.data('validator');
             if (v && typeof v.element === 'function') {
                 v.element(this);
-                renderErrorSummary(collectErrors(v), false);
-            } else {
-                renderErrorSummary(collectErrors(null), false);
             }
+            renderErrorSummary(collectErrors(null), false);
         });
 
         var initialItems = collectErrors(null);
