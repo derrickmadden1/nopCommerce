@@ -27,6 +27,7 @@
         
         @if (Model.PictureModels.Count > 1)
         {
+            NopHtml.AddAsyncCssFileParts("~/lib_npm/swiper/swiper-bundle.min.css");
             <div class="swiper" id="swiper-@Model.Id" dir="@Html.GetUIDirection(!await Html.ShouldUseRtlThemeAsync())">
                 <div class="swiper-wrapper">
                     @foreach (var picture in Model.PictureModels)
@@ -91,15 +92,15 @@
                     {
                         if (ratingPercent >= (i * 20))
                         {
-                            <i class="fas fa-star filled"></i>
+                            <svg class="icon-svg filled" aria-hidden="true"><use href="#icon-star"></use></svg>
                         }
                         else if (ratingPercent >= ((i - 1) * 20 + 10))
                         {
-                            <i class="fas fa-star-half-alt filled"></i>
+                            <svg class="icon-svg filled" aria-hidden="true"><use href="#icon-star-half-alt"></use></svg>
                         }
                         else
                         {
-                            <i class="far fa-star empty"></i>
+                            <svg class="icon-svg empty" aria-hidden="true"><use href="#icon-star-regular"></use></svg>
                         }
                     }
                 </div>

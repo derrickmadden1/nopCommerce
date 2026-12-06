@@ -20,19 +20,19 @@
                 <div class="footer-social">
                     @if (!string.IsNullOrEmpty(socialModel.FacebookLink))
                     {
-                        <a href="@socialModel.FacebookLink" target="_blank" rel="noopener noreferrer" aria-label="Facebook"><i class="fab fa-facebook-f"></i></a>
+                        <a href="@socialModel.FacebookLink" target="_blank" rel="noopener noreferrer" aria-label="Facebook"><svg class="icon-svg" aria-hidden="true"><use href="#icon-facebook-f"></use></svg></a>
                     }
                     @if (!string.IsNullOrEmpty(socialModel.InstagramLink))
                     {
-                        <a href="@socialModel.InstagramLink" target="_blank" rel="noopener noreferrer" aria-label="Instagram"><i class="fab fa-instagram"></i></a>
+                        <a href="@socialModel.InstagramLink" target="_blank" rel="noopener noreferrer" aria-label="Instagram"><svg class="icon-svg" aria-hidden="true"><use href="#icon-instagram"></use></svg></a>
                     }
                     @if (!string.IsNullOrEmpty(socialModel.XLink))
                     {
-                        <a href="@socialModel.XLink" target="_blank" rel="noopener noreferrer" aria-label="Twitter"><i class="fab fa-twitter"></i></a>
+                        <a href="@socialModel.XLink" target="_blank" rel="noopener noreferrer" aria-label="Twitter"><svg class="icon-svg" aria-hidden="true"><use href="#icon-twitter"></use></svg></a>
                     }
                     @if (!string.IsNullOrEmpty(socialModel.YoutubeLink))
                     {
-                        <a href="@socialModel.YoutubeLink" target="_blank" rel="noopener noreferrer" aria-label="Youtube"><i class="fab fa-youtube"></i></a>
+                        <a href="@socialModel.YoutubeLink" target="_blank" rel="noopener noreferrer" aria-label="Youtube"><svg class="icon-svg" aria-hidden="true"><use href="#icon-youtube"></use></svg></a>
                     }
                 </div>
                 
@@ -47,10 +47,10 @@
             </div>
             
             <div class="footer-payment-methods">
-                <i class="fab fa-cc-visa" aria-hidden="true" title="Visa"></i>
-                <i class="fab fa-cc-mastercard" aria-hidden="true" title="Mastercard"></i>
-                <i class="fab fa-cc-paypal" aria-hidden="true" title="PayPal"></i>
-                <i class="fab fa-cc-apple-pay" aria-hidden="true" title="Apple Pay"></i>
+                <svg class="icon-svg icon-svg--wide" aria-hidden="true"><title>Visa</title><use href="#icon-cc-visa"></use></svg>
+                <svg class="icon-svg icon-svg--wide" aria-hidden="true"><title>Mastercard</title><use href="#icon-cc-mastercard"></use></svg>
+                <svg class="icon-svg icon-svg--wide" aria-hidden="true"><title>PayPal</title><use href="#icon-cc-paypal"></use></svg>
+                <svg class="icon-svg icon-svg--wide" aria-hidden="true"><title>Apple Pay</title><use href="#icon-cc-apple-pay"></use></svg>
             </div>
 
             @if (!Model.HidePoweredByNopCommerce)
