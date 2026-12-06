@@ -27,7 +27,7 @@
                 @if (Context.Request.Query.ContainsKey("retry") || (Context.Request.Headers.Referer.ToString().Contains("checkout/confirm", StringComparison.OrdinalIgnoreCase) && !ViewData.ModelState.IsValid))
                 {
                     <div class="payment-retry-alert" style="margin-bottom: 25px; padding: 16px 20px; border-radius: 8px; border-left: 5px solid #3182ce; background-color: #ebf8ff; color: #2b6cb0; font-size: 0.95rem; display: flex; align-items: center; gap: 12px; box-shadow: 0 2px 8px rgba(49, 130, 206, 0.08);">
-                        <i class="fas fa-info-circle" style="font-size: 1.25rem; flex-shrink: 0;"></i>
+                        <svg class="icon-svg" viewBox="0 0 512 512" aria-hidden="true" style="font-size: 1.25rem; flex-shrink: 0;"><path fill="currentColor" d="M256 512a256 256 0 1 0 0-512 256 256 0 1 0 0 512zM224 160a32 32 0 1 1 64 0 32 32 0 1 1 -64 0zm-8 64l48 0c13.3 0 24 10.7 24 24l0 88 8 0c13.3 0 24 10.7 24 24s-10.7 24-24 24l-80 0c-13.3 0-24-10.7-24-24s10.7-24 24-24l24 0 0-64-24 0c-13.3 0-24-10.7-24-24s10.7-24 24-24z"/></svg>
                         <span>Please re-enter or update your card details below to proceed with your order.</span>
                     </div>
                 }
@@ -38,7 +38,7 @@
 
                 <div class="checkout-footer-modern payment-info-default-footer @(isSquarePayment ? "payment-info-default-footer-hidden d-none" : "")" style="@(isSquarePayment ? "display: none !important; position: absolute !important; left: -9999px !important;" : "")">
                     <button type="submit" name="nextstep" class="btn-primary next-step-btn payment-info-next-step-button @(isSquarePayment ? "hidden-button" : "")" style="@(isSquarePayment ? "display: none !important;" : "")">
-                        @T("Checkout.NextButton") <i class="fas fa-arrow-right"></i>
+                        @T("Checkout.NextButton") <svg class="icon-svg" viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" d="M502.6 278.6c12.5-12.5 12.5-32.8 0-45.3l-160-160c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3L402.7 224 32 224c-17.7 0-32 14.3-32 32s14.3 32 32 32l370.7 0-105.4 105.4c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0l160-160z"/></svg>
                     </button>
                 </div>
 

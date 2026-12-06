@@ -501,6 +501,52 @@ public partial class NopHtmlHelper : INopHtmlHelper
     }
 
     /// <summary>
+    /// Add non-render-blocking (async) CSS element loaded via media="print" onload swap
+    /// </summary>
+    /// <param name="src">Stylesheet path (minified version)</param>
+    /// <param name="debugSrc">Stylesheet path (full debug version). If empty, then minified version will be used</param>
+    public virtual void AddAsyncCssFileParts(string src, string debugSrc = "")
+    {
+        if (string.IsNullOrEmpty(src))
+            return;
+
+        if (!string.IsNullOrEmpty(debugSrc) && _webHostEnvironment.IsDevelopment())
+            src = debugSrc;
+
+        var (url, isLocal) = GetSrcUrl(src);
+        _cssParts.Add(new CssReferenceMeta
+        {
+            ExcludeFromBundle = false,
+            AsyncLoad = true,
+            IsLocal = isLocal,
+            Src = url
+        });
+    }
+
+    /// <summary>
+    /// Append non-render-blocking (async) CSS element loaded via media="print" onload swap
+    /// </summary>
+    /// <param name="src">Stylesheet path (minified version)</param>
+    /// <param name="debugSrc">Stylesheet path (full debug version). If empty, then minified version will be used</param>
+    public virtual void AppendAsyncCssFileParts(string src, string debugSrc = "")
+    {
+        if (string.IsNullOrEmpty(src))
+            return;
+
+        if (!string.IsNullOrEmpty(debugSrc) && _webHostEnvironment.IsDevelopment())
+            src = debugSrc;
+
+        var (url, isLocal) = GetSrcUrl(src);
+        _cssParts.Insert(0, new CssReferenceMeta
+        {
+            ExcludeFromBundle = false,
+            AsyncLoad = true,
+            IsLocal = isLocal,
+            Src = url
+        });
+    }
+
+    /// <summary>
     /// Generate all CSS parts
     /// </summary>
     /// <returns>Generated HTML string</returns>
@@ -514,14 +560,17 @@ public partial class NopHtmlHelper : INopHtmlHelper
         var woConfig = _appSettings.Get<WebOptimizerConfig>();
         var pathBase = _httpContextAccessor.HttpContext.Request.PathBase;
 
-        if (woConfig.EnableCssBundling && _cssParts.Any(item => !item.ExcludeFromBundle))
+        var syncParts = _cssParts.Where(item => !item.AsyncLoad).ToList();
+        var syncSrcs = new HashSet<string>(syncParts.Select(item => item.Src), StringComparer.OrdinalIgnoreCase);
+
+        if (woConfig.EnableCssBundling && syncParts.Any(item => !item.ExcludeFromBundle && item.IsLocal))
         {
             var bundleSuffix = woConfig.CssBundleSuffix;
 
             if (CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft)
                 bundleSuffix += ".rtl";
 
-            var sources = _cssParts
+            var sources = syncParts
                 .Where(item => !item.ExcludeFromBundle && item.IsLocal)
                 .Distinct()
                 //remove the application path from the generated URL if exists
@@ -532,12 +581,12 @@ public partial class NopHtmlHelper : INopHtmlHelper
             var bundleAsset = _bundleHelper.GetOrCreateCssAsset(bundleKey, sources);
             var route = _bundleHelper.CacheBusting(bundleAsset);
 
-
             result.AppendFormat("<link rel=\"stylesheet\" type=\"{0}\" href=\"{1}{2}\" />",
                 MimeTypes.TextCss, pathBase, route);
+            result.AppendLine();
         }
 
-        var styles = _cssParts
+        var styles = syncParts
             .Where(item => !woConfig.EnableCssBundling || item.ExcludeFromBundle || !item.IsLocal)
             .Distinct();
 
@@ -556,6 +605,59 @@ public partial class NopHtmlHelper : INopHtmlHelper
             result.AppendFormat("<link rel=\"stylesheet\" type=\"{0}\" href=\"{1}{2}\" />",
                 MimeTypes.TextCss, pathBase, route);
             result.AppendLine();
+        }
+
+        var asyncParts = _cssParts
+            .Where(item => item.AsyncLoad && !syncSrcs.Contains(item.Src))
+            .Distinct()
+            .ToList();
+
+        if (asyncParts.Any())
+        {
+            if (woConfig.EnableCssBundling && asyncParts.Any(item => item.IsLocal))
+            {
+                var asyncSuffix = $"{woConfig.CssBundleSuffix}.async";
+
+                if (CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft)
+                    asyncSuffix += ".rtl";
+
+                var asyncSources = asyncParts
+                    .Where(item => item.IsLocal)
+                    .Select(item => item.Src)
+                    .ToArray();
+
+                var bundleKey = $"/css/{GetAssetKey(asyncSources, asyncSuffix)}.css";
+                var bundleAsset = _bundleHelper.GetOrCreateCssAsset(bundleKey, asyncSources);
+                var route = _bundleHelper.CacheBusting(bundleAsset);
+
+                result.AppendFormat(
+                    "<link rel=\"stylesheet\" type=\"{0}\" href=\"{1}{2}\" media=\"print\" onload=\"this.onload=null;this.media='all'\" />",
+                    MimeTypes.TextCss, pathBase, route);
+                result.AppendLine();
+                result.AppendFormat(
+                    "<noscript><link rel=\"stylesheet\" type=\"{0}\" href=\"{1}{2}\" /></noscript>",
+                    MimeTypes.TextCss, pathBase, route);
+                result.AppendLine();
+            }
+
+            var nonBundledAsync = asyncParts
+                .Where(item => !woConfig.EnableCssBundling || !item.IsLocal);
+
+            foreach (var item in nonBundledAsync)
+            {
+                var href = item.IsLocal
+                    ? $"{pathBase}{_bundleHelper.CacheBusting(_bundleHelper.GetOrCreateCssAsset(item.Src))}"
+                    : item.Src;
+
+                result.AppendFormat(
+                    "<link rel=\"stylesheet\" type=\"{0}\" href=\"{1}\" media=\"print\" onload=\"this.onload=null;this.media='all'\" />",
+                    MimeTypes.TextCss, href);
+                result.AppendLine();
+                result.AppendFormat(
+                    "<noscript><link rel=\"stylesheet\" type=\"{0}\" href=\"{1}\" /></noscript>",
+                    MimeTypes.TextCss, href);
+                result.AppendLine();
+            }
         }
 
         return new HtmlString(result.ToString());
@@ -830,6 +932,11 @@ public partial class NopHtmlHelper : INopHtmlHelper
         /// A value indicating whether to exclude the script from bundling
         /// </summary>
         public bool ExcludeFromBundle { get; init; }
+
+        /// <summary>
+        /// A value indicating whether to load this stylesheet asynchronously (non-render-blocking)
+        /// </summary>
+        public bool AsyncLoad { get; init; }
 
         /// <summary>
         /// Src for production

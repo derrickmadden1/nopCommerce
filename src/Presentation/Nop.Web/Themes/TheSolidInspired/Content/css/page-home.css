@@ -1,0 +1,84 @@
+/* --- HOME PAGE SECTIONS --- */
+
+.hero {
+  background: url('../images/hero.jpg') no-repeat center center;
+  background-size: cover;
+  min-height: 700px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 100px;
+}
+
+.hero-inner {
+  background: rgba(255, 255, 255, 0.95);
+  padding: 60px 80px;
+  text-align: center;
+  max-width: 700px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.05);
+}
+
+.hero-inner h1 {
+  font-size: 3rem;
+  margin-bottom: 15px;
+}
+
+.lifestyle-strip {
+  display: flex;
+  gap: 30px;
+  padding: 100px 40px;
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+.strip-image {
+  flex: 1;
+  min-height: 500px;
+  /* Explicit minimum height */
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.6s ease;
+}
+
+.strip-image img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.strip-image:hover {
+  transform: translateY(-10px);
+}
+
+.strip-image {
+  background-color: #f7f9f7;
+}
+
+/* --- BRAND STORY --- */
+.brand-story {
+  padding: 80px 40px;
+  background: #fff;
+  text-align: center;
+}
+
+.story-inner {
+  max-width: 800px;
+  margin: 0 auto;
+}
+
+.story-inner h2 {
+  font-size: 2.2rem;
+  margin-bottom: 30px;
+}
+
+.story-inner p {
+  font-size: 1.2rem;
+  font-weight: 400;
+  line-height: 1.8;
+  color: #444;
+  margin-bottom: 30px;
+}
+

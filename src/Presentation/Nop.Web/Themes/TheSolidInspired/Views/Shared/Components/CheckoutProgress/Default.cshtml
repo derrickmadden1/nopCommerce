@@ -4,7 +4,7 @@
 <div class="checkout-progress-modern">
     <div class="step @(Model.CheckoutProgressStep == CheckoutProgressStep.Cart ? "active" : "completed")">
         <div class="step-icon">
-            @if (Model.CheckoutProgressStep == CheckoutProgressStep.Cart) { <span>1</span> } else { <i class="fas fa-check"></i> }
+            @if (Model.CheckoutProgressStep == CheckoutProgressStep.Cart) { <span>1</span> } else { <svg class="icon-svg" viewBox="0 0 448 512" aria-hidden="true"><path fill="currentColor" d="M434.8 70.1c14.3 10.4 17.5 30.4 7.1 44.7l-256 352c-5.5 7.6-14 12.3-23.4 13.1s-18.5-2.7-25.1-9.3l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l101.5 101.5 234-321.7c10.4-14.3 30.4-17.5 44.7-7.1z"/></svg> }
         </div>
         <div class="step-label">@T("Checkout.Progress.Cart")</div>
     </div>
@@ -13,7 +13,7 @@
 
     <div class="step @(Model.CheckoutProgressStep == CheckoutProgressStep.Address ? "active" : (Model.CheckoutProgressStep == CheckoutProgressStep.Cart ? "pending" : "completed"))">
         <div class="step-icon">
-            @if (Model.CheckoutProgressStep == CheckoutProgressStep.Address) { <span>2</span> } else if (Model.CheckoutProgressStep == CheckoutProgressStep.Cart) { <span>2</span> } else { <i class="fas fa-check"></i> }
+            @if (Model.CheckoutProgressStep == CheckoutProgressStep.Address) { <span>2</span> } else if (Model.CheckoutProgressStep == CheckoutProgressStep.Cart) { <span>2</span> } else { <svg class="icon-svg" viewBox="0 0 448 512" aria-hidden="true"><path fill="currentColor" d="M434.8 70.1c14.3 10.4 17.5 30.4 7.1 44.7l-256 352c-5.5 7.6-14 12.3-23.4 13.1s-18.5-2.7-25.1-9.3l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l101.5 101.5 234-321.7c10.4-14.3 30.4-17.5 44.7-7.1z"/></svg> }
         </div>
         <div class="step-label">@T("Checkout.Progress.Address")</div>
     </div>
@@ -22,7 +22,7 @@
 
     <div class="step @(Model.CheckoutProgressStep == CheckoutProgressStep.Shipping ? "active" : (Model.CheckoutProgressStep == CheckoutProgressStep.Cart || Model.CheckoutProgressStep == CheckoutProgressStep.Address ? "pending" : "completed"))">
         <div class="step-icon">
-            @if (Model.CheckoutProgressStep == CheckoutProgressStep.Shipping) { <span>3</span> } else if (Model.CheckoutProgressStep == CheckoutProgressStep.Cart || Model.CheckoutProgressStep == CheckoutProgressStep.Address) { <span>3</span> } else { <i class="fas fa-check"></i> }
+            @if (Model.CheckoutProgressStep == CheckoutProgressStep.Shipping) { <span>3</span> } else if (Model.CheckoutProgressStep == CheckoutProgressStep.Cart || Model.CheckoutProgressStep == CheckoutProgressStep.Address) { <span>3</span> } else { <svg class="icon-svg" viewBox="0 0 448 512" aria-hidden="true"><path fill="currentColor" d="M434.8 70.1c14.3 10.4 17.5 30.4 7.1 44.7l-256 352c-5.5 7.6-14 12.3-23.4 13.1s-18.5-2.7-25.1-9.3l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l101.5 101.5 234-321.7c10.4-14.3 30.4-17.5 44.7-7.1z"/></svg> }
         </div>
         <div class="step-label">@T("Checkout.Progress.Shipping")</div>
     </div>
@@ -31,7 +31,7 @@
 
     <div class="step @(Model.CheckoutProgressStep == CheckoutProgressStep.Payment ? "active" : (Model.CheckoutProgressStep == CheckoutProgressStep.Confirm || Model.CheckoutProgressStep == CheckoutProgressStep.Complete ? "completed" : "pending"))">
         <div class="step-icon">
-            @if (Model.CheckoutProgressStep == CheckoutProgressStep.Payment) { <span>4</span> } else if (Model.CheckoutProgressStep == CheckoutProgressStep.Confirm || Model.CheckoutProgressStep == CheckoutProgressStep.Complete) { <i class="fas fa-check"></i> } else { <span>4</span> }
+            @if (Model.CheckoutProgressStep == CheckoutProgressStep.Payment) { <span>4</span> } else if (Model.CheckoutProgressStep == CheckoutProgressStep.Confirm || Model.CheckoutProgressStep == CheckoutProgressStep.Complete) { <svg class="icon-svg" viewBox="0 0 448 512" aria-hidden="true"><path fill="currentColor" d="M434.8 70.1c14.3 10.4 17.5 30.4 7.1 44.7l-256 352c-5.5 7.6-14 12.3-23.4 13.1s-18.5-2.7-25.1-9.3l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l101.5 101.5 234-321.7c10.4-14.3 30.4-17.5 44.7-7.1z"/></svg> } else { <span>4</span> }
         </div>
         <div class="step-label">@T("Checkout.Progress.Payment")</div>
     </div>
@@ -40,7 +40,7 @@
 
     <div class="step @(Model.CheckoutProgressStep == CheckoutProgressStep.Confirm ? "active" : (Model.CheckoutProgressStep == CheckoutProgressStep.Complete ? "completed" : "pending"))">
         <div class="step-icon">
-            @if (Model.CheckoutProgressStep == CheckoutProgressStep.Confirm) { <span>5</span> } else if (Model.CheckoutProgressStep == CheckoutProgressStep.Complete) { <i class="fas fa-check"></i> } else { <span>5</span> }
+            @if (Model.CheckoutProgressStep == CheckoutProgressStep.Confirm) { <span>5</span> } else if (Model.CheckoutProgressStep == CheckoutProgressStep.Complete) { <svg class="icon-svg" viewBox="0 0 448 512" aria-hidden="true"><path fill="currentColor" d="M434.8 70.1c14.3 10.4 17.5 30.4 7.1 44.7l-256 352c-5.5 7.6-14 12.3-23.4 13.1s-18.5-2.7-25.1-9.3l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l101.5 101.5 234-321.7c10.4-14.3 30.4-17.5 44.7-7.1z"/></svg> } else { <span>5</span> }
         </div>
         <div class="step-label">@T("Checkout.Progress.Confirm")</div>
     </div>

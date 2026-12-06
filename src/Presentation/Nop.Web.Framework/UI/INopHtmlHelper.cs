@@ -131,6 +131,20 @@ public partial interface INopHtmlHelper
     void AppendCssFileParts(string src, string debugSrc = "", bool excludeFromBundle = false);
 
     /// <summary>
+    /// Add non-render-blocking (async) CSS element loaded via media="print" onload swap
+    /// </summary>
+    /// <param name="src">Stylesheet path (minified version)</param>
+    /// <param name="debugSrc">Stylesheet path (full debug version). If empty, then minified version will be used</param>
+    void AddAsyncCssFileParts(string src, string debugSrc = "");
+
+    /// <summary>
+    /// Append non-render-blocking (async) CSS element loaded via media="print" onload swap
+    /// </summary>
+    /// <param name="src">Stylesheet path (minified version)</param>
+    /// <param name="debugSrc">Stylesheet path (full debug version). If empty, then minified version will be used</param>
+    void AppendAsyncCssFileParts(string src, string debugSrc = "");
+
+    /// <summary>
     /// Generate all CSS parts
     /// </summary>
     /// <returns>Generated HTML string</returns>

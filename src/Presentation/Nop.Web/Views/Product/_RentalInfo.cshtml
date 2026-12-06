@@ -6,6 +6,7 @@
 @inject IUserAgentHelper userAgentHelper
 @if (Model.IsRental)
 {
+    NopHtml.AddAsyncCssFileParts("~/lib_npm/jquery-ui-dist/jquery-ui.min.css");
     <div class="attributes rental-attributes">
         @{
             var startDateControlId = $"rental_start_date_{Model.Id}";

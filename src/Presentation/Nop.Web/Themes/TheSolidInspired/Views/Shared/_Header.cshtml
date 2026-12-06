@@ -714,6 +714,7 @@
     }
 </style>
 
+@await Html.PartialAsync("_SvgSprite")
 @await Component.InvokeAsync(typeof(WidgetViewComponent), new { widgetZone = PublicWidgetZones.HeaderBefore })
 <header class="header-modern">
 
@@ -728,15 +729,15 @@
             <div class="utility-social">
                 @if (!string.IsNullOrEmpty(socialModel.FacebookLink))
                 {
-                    <a href="@socialModel.FacebookLink" target="_blank" rel="noopener noreferrer" aria-label="Facebook"><i class="fab fa-facebook-f"></i></a>
+                    <a href="@socialModel.FacebookLink" target="_blank" rel="noopener noreferrer" aria-label="Facebook"><svg class="icon-svg" aria-hidden="true"><use href="#icon-facebook-f"></use></svg></a>
                 }
                 @if (!string.IsNullOrEmpty(socialModel.InstagramLink))
                 {
-                    <a href="@socialModel.InstagramLink" target="_blank" rel="noopener noreferrer" aria-label="Instagram"><i class="fab fa-instagram"></i></a>
+                    <a href="@socialModel.InstagramLink" target="_blank" rel="noopener noreferrer" aria-label="Instagram"><svg class="icon-svg" aria-hidden="true"><use href="#icon-instagram"></use></svg></a>
                 }
                 @if (!string.IsNullOrEmpty(socialModel.XLink))
                 {
-                    <a href="@socialModel.XLink" target="_blank" rel="noopener noreferrer" aria-label="Twitter"><i class="fab fa-twitter"></i></a>
+                    <a href="@socialModel.XLink" target="_blank" rel="noopener noreferrer" aria-label="Twitter"><svg class="icon-svg" aria-hidden="true"><use href="#icon-twitter"></use></svg></a>
                 }
             </div>
             <div class="utility-actions">
@@ -799,7 +800,7 @@
         <div class="mobile-category-strip-wrapper">
             <nav class="mobile-category-strip" aria-label="Categories">
                 <button type="button" class="category-chip category-chip-all" onclick="openMobileNav()" aria-label="Open full menu">
-                    <i class="fas fa-bars" aria-hidden="true"></i>
+                    <svg class="icon-svg" aria-hidden="true"><use href="#icon-bars"></use></svg>
                     <span>All</span>
                 </button>
                 @foreach (var category in rootCategories)
@@ -817,7 +818,7 @@
                     {
                         <button type="button" class="category-chip" onclick="openMobileNavToCategory('@category.Name')" aria-label="Browse @category.Name categories">
                             <span>@category.Name</span>
-                            <i class="fas fa-chevron-down chip-dropdown-icon" aria-hidden="true"></i>
+                            <svg class="icon-svg chip-dropdown-icon" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
                         </button>
                     }
                 }
@@ -842,7 +843,7 @@
 <div id="mobile-nav-panel" class="mobile-nav-panel" data-active-category-url="@activeCategoryUrl" style="display: none !important;">
     <div class="mobile-nav-header">
         <h3>Menu</h3>
-        <button type="button" id="mobile-nav-close" onclick="closeMobileNav()" aria-label="Close navigation menu" style="background: none; border: none; color: #1b1b1b; cursor: pointer; font-size: 1.5rem; padding: 0;"><i class="fas fa-times" aria-hidden="true"></i></button>
+        <button type="button" id="mobile-nav-close" onclick="closeMobileNav()" aria-label="Close navigation menu" style="background: none; border: none; color: #1b1b1b; cursor: pointer; font-size: 1.5rem; padding: 0;"><svg class="icon-svg" aria-hidden="true"><use href="#icon-times"></use></svg></button>
     </div>
     <nav class="mobile-nav-content">
         @if (megaMenuInstalled)
@@ -863,29 +864,29 @@
 <!-- Mobile Bottom Navigation Bar (Thumb Zone) -->
 <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
     <a href="@Url.RouteUrl(NopRouteNames.General.HOMEPAGE)" class="mobile-bottom-nav-item @(isHomePage ? "active" : "")" aria-label="Home">
-        <i class="fas fa-home" aria-hidden="true"></i>
+        <svg class="icon-svg" aria-hidden="true"><use href="#icon-home"></use></svg>
         <span>Home</span>
     </a>
     <button type="button" class="mobile-bottom-nav-item @(isCategoryPage ? "active" : "")" onclick="openMobileNav()" aria-label="Open categories menu">
-        <i class="fas fa-th-large" aria-hidden="true"></i>
+        <svg class="icon-svg" aria-hidden="true"><use href="#icon-th-large"></use></svg>
         <span>Categories</span>
     </button>
     <button type="button" class="mobile-bottom-nav-item @(isSearchPage ? "active" : "")" onclick="focusMobileSearch()" aria-label="Search store">
-        <i class="fas fa-search" aria-hidden="true"></i>
+        <svg class="icon-svg" aria-hidden="true"><use href="#icon-search"></use></svg>
         <span>Search</span>
     </button>
     @if (headerLinksModel.ShoppingCartEnabled)
     {
         <button type="button" class="mobile-bottom-nav-item @(isCartPage ? "active" : "")" onclick="openCartPanel()" aria-label="View cart">
             <span class="bottom-nav-icon-wrapper">
-                <i class="fas fa-shopping-bag" aria-hidden="true"></i>
+                <svg class="icon-svg" aria-hidden="true"><use href="#icon-shopping-bag"></use></svg>
                 <span id="bottom-cart-badge" class="bottom-cart-badge" style="@(headerLinksModel.ShoppingCartItems > 0 ? "" : "display:none;")">@headerLinksModel.ShoppingCartItems</span>
             </span>
             <span>Cart</span>
         </button>
     }
     <a href="@(headerLinksModel.IsAuthenticated ? Url.RouteUrl(NopRouteNames.General.CUSTOMER_INFO) : Url.RouteUrl(NopRouteNames.General.LOGIN))" class="mobile-bottom-nav-item @(isAccountPage ? "active" : "")" aria-label="My account">
-        <i class="fas fa-user" aria-hidden="true"></i>
+        <svg class="icon-svg" aria-hidden="true"><use href="#icon-user"></use></svg>
         <span>Account</span>
     </a>
 </nav>
@@ -1224,7 +1225,7 @@
                     const toggleBtn = document.createElement("button");
                     toggleBtn.type = "button";
                     toggleBtn.className = "mobile-menu-toggle-btn";
-                    toggleBtn.innerHTML = '<i class="fas fa-chevron-down" aria-hidden="true"></i>';
+                    toggleBtn.innerHTML = '<svg class="icon-svg" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>';
                     toggleBtn.setAttribute("aria-label", "Toggle sub-menu");
                     toggleBtn.setAttribute("aria-expanded", "false");
                     

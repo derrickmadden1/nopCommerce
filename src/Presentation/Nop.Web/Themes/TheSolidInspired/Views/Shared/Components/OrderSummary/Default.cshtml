@@ -236,7 +236,7 @@
                                         {
                                             <input type="checkbox" name="removefromcart" id="removefromcart@(item.Id)" value="@(item.Id)" style="display:none" aria-label="@T("ShoppingCart.Remove")" />
                                             <button type="button" name="updatecart" class="remove-btn remove-btn-modern" aria-labelledby="removefromcart@(item.Id)" onclick="$('#removefromcart@(item.Id)').attr('checked', true); $('#updatecart').trigger('click');">
-                                                <i class="fas fa-times"></i>
+                                                <svg class="icon-svg" viewBox="0 0 384 512" aria-hidden="true"><path fill="currentColor" d="M55.1 73.4c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3L147.2 256 9.9 393.4c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L192.5 301.3 329.9 438.6c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L237.8 256 375.1 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L192.5 210.7 55.1 73.4z"/></svg>
                                             </button>
                                         }
                                     </td>
@@ -308,7 +308,7 @@
                             <div id="terms-of-service-warning-box" title="@T("Checkout.TermsOfService")" style="display: none;">
                                 <p style="margin-bottom: 14px; font-size: 15px; color: #374151;">@T("Checkout.TermsOfService.PleaseAccept")</p>
                                 <button type="button" class="btn-primary" id="btn-accept-terms-modal" style="width: 100%; padding: 10px 16px; font-weight: 600; border-radius: 6px; cursor: pointer;">
-                                    <i class="fas fa-check" style="margin-right: 6px;"></i> @T("Checkout.TermsOfService.IAccept")
+                                    <svg class="icon-svg" viewBox="0 0 448 512" aria-hidden="true" style="margin-right: 6px;"><path fill="currentColor" d="M434.8 70.1c14.3 10.4 17.5 30.4 7.1 44.7l-256 352c-5.5 7.6-14 12.3-23.4 13.1s-18.5-2.7-25.1-9.3l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l101.5 101.5 234-321.7c10.4-14.3 30.4-17.5 44.7-7.1z"/></svg> @T("Checkout.TermsOfService.IAccept")
                                 </button>
                             </div>
                             <div class="terms-of-service-wrapper">

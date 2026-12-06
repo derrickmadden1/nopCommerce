@@ -1,30 +1,62 @@
-@using Nop.Core.Domain.Catalog
-@using Nop.Services.Helpers
-@using Nop.Web.Extensions
 @using Nop.Web.Framework.Themes
 @using Nop.Web.Framework.UI
 @inject INopHtmlHelper NopHtml
-
-@inject CatalogSettings catalogSettings
 @inject IThemeContext themeContext
-@inject IUserAgentHelper userAgentHelper
-<!-- HEAD TEST -->
 @{
-    Layout ="";
+    Layout = "";
     var themeName = await themeContext.GetWorkingThemeNameAsync();
     var supportRtl = await Html.ShouldUseRtlThemeAsync();
 
-    //add main CSS file
-    NopHtml.AppendCssFileParts($"~/Themes/{themeName}/Content/css/styles{(supportRtl ? ".rtl" : "")}.css");
-    NopHtml.AppendCssFileParts($"~/Themes/{themeName}/Content/css/custom_v2.css");
-    NopHtml.AppendCssFileParts("~/lib_npm/@fortawesome/fontawesome-free/css/all.min.css");
-    
-    //add swiper css file
-    if (catalogSettings.DisplayAllPicturesOnCatalogPages)
+    // Critical first-paint stylesheet (render-blocking)
+    NopHtml.AppendCssFileParts($"~/Themes/{themeName}/Content/css/theme-core.css");
+    if (supportRtl)
     {
-        NopHtml.AppendCssFileParts("~/lib_npm/swiper/swiper-bundle.min.css");
+        NopHtml.AddCssFileParts($"~/Themes/{themeName}/Content/css/styles.rtl.css");
     }
 
-    //add jQuery UI css file
-    NopHtml.AppendCssFileParts("~/lib_npm/jquery-ui-dist/jquery-ui.min.css");
+    // Route-scoped page CSS (only loaded for pages that need it)
+    var controller = ViewContext.RouteData.Values["controller"]?.ToString() ?? string.Empty;
+    var action = ViewContext.RouteData.Values["action"]?.ToString() ?? string.Empty;
+
+    if (controller.Equals("Home", StringComparison.OrdinalIgnoreCase) && action.Equals("Index", StringComparison.OrdinalIgnoreCase))
+    {
+        NopHtml.AddCssFileParts($"~/Themes/{themeName}/Content/css/page-home.css");
+    }
+    else if (controller.Equals("Catalog", StringComparison.OrdinalIgnoreCase))
+    {
+        NopHtml.AddCssFileParts($"~/Themes/{themeName}/Content/css/page-catalog.css");
+    }
+    else if (controller.Equals("Product", StringComparison.OrdinalIgnoreCase))
+    {
+        NopHtml.AddCssFileParts($"~/Themes/{themeName}/Content/css/page-product.css");
+        if (action.Contains("Review", StringComparison.OrdinalIgnoreCase))
+        {
+            NopHtml.AddCssFileParts($"~/Themes/{themeName}/Content/css/page-catalog.css");
+        }
+    }
+    else if (controller.Equals("ShoppingCart", StringComparison.OrdinalIgnoreCase)
+        || controller.Equals("Checkout", StringComparison.OrdinalIgnoreCase)
+        || controller.Equals("Order", StringComparison.OrdinalIgnoreCase)
+        || controller.Equals("PayPalCommercePublic", StringComparison.OrdinalIgnoreCase))
+    {
+        NopHtml.AddCssFileParts($"~/Themes/{themeName}/Content/css/page-cart-checkout.css");
+    }
+    else if (controller.Equals("Customer", StringComparison.OrdinalIgnoreCase)
+        || controller.Equals("Common", StringComparison.OrdinalIgnoreCase)
+        || controller.Equals("Topic", StringComparison.OrdinalIgnoreCase)
+        || controller.Equals("Blog", StringComparison.OrdinalIgnoreCase)
+        || controller.Equals("News", StringComparison.OrdinalIgnoreCase)
+        || controller.Equals("BackInStockSubscription", StringComparison.OrdinalIgnoreCase))
+    {
+        NopHtml.AddCssFileParts($"~/Themes/{themeName}/Content/css/page-account-content.css");
+        if (controller.Equals("Blog", StringComparison.OrdinalIgnoreCase) || controller.Equals("News", StringComparison.OrdinalIgnoreCase))
+        {
+            NopHtml.AddCssFileParts($"~/Themes/{themeName}/Content/css/page-catalog.css");
+        }
+    }
+
+    // Non-critical interaction styles (mobile drawer, flyout mini-cart, cookie bar, jQuery UI dialog + autocomplete)
+    // Loaded asynchronously via media="print" onload swap so they never block first paint
+    NopHtml.AddAsyncCssFileParts($"~/Themes/{themeName}/Content/css/theme-deferred.css");
+    NopHtml.AddAsyncCssFileParts($"~/Themes/{themeName}/Content/css/jquery-ui-minimal.css");
 }
