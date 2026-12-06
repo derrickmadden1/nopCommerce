@@ -21,20 +21,24 @@
             heroTopicHtml = writer.ToString();
         }
     }
+    var showChristmasDeliveryBanner = DateTime.UtcNow < new DateTime(2026, 12, 25, 0, 0, 0, DateTimeKind.Utc);
 }
 
-<!-- CHRISTMAS DELIVERY ADVICE BANNER -->
-<section class="christmas-delivery-banner" aria-label="Christmas delivery advice">
-    <div class="christmas-delivery-banner-inner">
-        <img src="/Themes/TheSolidInspired/Content/images/christmas-delivery-banner.webp"
-             alt="Please place Christmas orders by 10th December to allow time for delivery."
-             width="1376"
-             height="425"
-             fetchpriority="high"
-             loading="eager"
-             decoding="async" />
-    </div>
-</section>
+@if (showChristmasDeliveryBanner)
+{
+    <!-- CHRISTMAS DELIVERY ADVICE BANNER (auto-hides on 25 December 2026 UTC/GMT) -->
+    <section class="christmas-delivery-banner" aria-label="Christmas delivery advice">
+        <div class="christmas-delivery-banner-inner">
+            <img src="/Themes/TheSolidInspired/Content/images/christmas-delivery-banner.webp"
+                 alt="Please place Christmas orders by 10th December to allow time for delivery."
+                 width="1376"
+                 height="425"
+                 fetchpriority="high"
+                 loading="eager"
+                 decoding="async" />
+        </div>
+    </section>
+}
 
 @await Component.InvokeAsync(typeof(WidgetViewComponent), new { widgetZone = PublicWidgetZones.HomepageTop })
 
