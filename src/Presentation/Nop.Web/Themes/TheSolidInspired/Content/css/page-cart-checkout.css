@@ -237,7 +237,8 @@
   padding: 100px 20px;
 }
 
-.no-data-modern i, .no-data-modern svg {
+.no-data-modern i,
+.no-data-modern svg {
   font-size: 4rem;
   color: #eee;
   margin-bottom: 25px;
@@ -444,7 +445,8 @@
   font-size: 0.95rem;
 }
 
-.address-details li i, .address-details li svg {
+.address-details li i,
+.address-details li svg {
   color: var(--brand-magenta);
   width: 16px;
   margin-top: 4px;
@@ -1274,7 +1276,8 @@
   transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
 }
 
-.method-radio-indicator i, .method-radio-indicator svg {
+.method-radio-indicator i,
+.method-radio-indicator svg {
   font-size: 0.78rem;
   color: #ffffff;
   opacity: 0;
@@ -2254,7 +2257,8 @@ iframe[src*="songbird"] {
   gap: 6px;
 }
 
-.order-status-pill i, .order-status-pill svg {
+.order-status-pill i,
+.order-status-pill svg {
   font-size: 0.5rem;
 }
 
@@ -2562,4 +2566,3 @@ iframe[src*="songbird"] {
     text-align: center;
   }
 }
-

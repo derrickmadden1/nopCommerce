@@ -23,6 +23,19 @@
     }
 }
 
+<!-- CHRISTMAS DELIVERY ADVICE BANNER -->
+<section class="christmas-delivery-banner" aria-label="Christmas delivery advice">
+    <div class="christmas-delivery-banner-inner">
+        <img src="/Themes/TheSolidInspired/Content/images/christmas-delivery-banner.webp"
+             alt="Please place Christmas orders by 10th December to allow time for delivery."
+             width="1376"
+             height="425"
+             fetchpriority="high"
+             loading="eager"
+             decoding="async" />
+    </div>
+</section>
+
 @await Component.InvokeAsync(typeof(WidgetViewComponent), new { widgetZone = PublicWidgetZones.HomepageTop })
 
 @if (!isShoppableBannerActive)
