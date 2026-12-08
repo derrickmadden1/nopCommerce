@@ -28,6 +28,7 @@
         @if (Model.PictureModels.Count > 1)
         {
             NopHtml.AddAsyncCssFileParts("~/lib_npm/swiper/swiper-bundle.min.css");
+            Context.Items["NeedsSwiper"] = true;
             <div class="swiper" id="swiper-@Model.Id" dir="@Html.GetUIDirection(!await Html.ShouldUseRtlThemeAsync())">
                 <div class="swiper-wrapper">
                     @foreach (var picture in Model.PictureModels)

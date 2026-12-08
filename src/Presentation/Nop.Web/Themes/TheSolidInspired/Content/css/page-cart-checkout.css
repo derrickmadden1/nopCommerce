@@ -1745,7 +1745,7 @@
   display: inline-block;
   margin-bottom: 12px;
   background: var(--brand-turquoise) !important;
-  color: #fff !important;
+  color: var(--dark-grey) !important;
   padding: 6px 14px !important;
   border-radius: 50px !important;
   font-size: 0.75rem !important;

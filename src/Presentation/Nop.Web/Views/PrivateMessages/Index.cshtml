@@ -1,4 +1,4 @@
-﻿@model PrivateMessageIndexModel
+@model PrivateMessageIndexModel
 @{    
     Layout = "_ColumnsOne";
 
@@ -8,6 +8,7 @@
     NopHtml.AppendPageCssClassParts("html-private-messages");
     NopHtml.AppendPageCssClassParts("html-private-messages-page");
     NopHtml.AddAsyncCssFileParts("~/lib_npm/jquery-ui-dist/jquery-ui.min.css");
+    Context.Items["NeedsFullJQueryUi"] = true;
 }
 <div class="page private-messages private-messages-page">
     <div class="page-title">
