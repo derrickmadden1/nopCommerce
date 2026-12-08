@@ -18647,7 +18647,7 @@
     <Value>Cookies help us deliver our services. By using our services, you agree to our use of cookies.</Value>
   </LocaleResource>
   <LocaleResource Name="EUCookieLaw.LearnMore">
-    <Value>Learn more</Value>
+    <Value>Read our privacy notice</Value>
   </LocaleResource>
   <LocaleResource Name="Filtering.ManufacturerFilter">
     <Value>Filter by manufacturer</Value>

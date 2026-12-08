@@ -415,7 +415,7 @@
 
 .register-btn-modern {
   background: var(--brand-turquoise);
-  color: #fff;
+  color: var(--dark-grey);
   border: none;
   padding: 15px 40px;
   font-family: var(--heading-font);
@@ -425,11 +425,12 @@
   letter-spacing: 1px;
   border-radius: 4px;
   cursor: pointer;
-  transition: background 0.3s ease;
+  transition: background 0.3s ease, color 0.3s ease;
 }
 
 .register-btn-modern:hover {
   background: var(--brand-magenta);
+  color: #fff;
 }
 
 .captcha-modern {

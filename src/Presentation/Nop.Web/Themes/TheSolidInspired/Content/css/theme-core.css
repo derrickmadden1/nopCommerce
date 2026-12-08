@@ -128,7 +128,7 @@ h6 {
 
 .announcement-bar {
   background: var(--brand-turquoise);
-  color: #fff;
+  color: var(--dark-grey);
   min-height: 34px;
   height: 34px;
   line-height: 18px;
@@ -975,7 +975,7 @@ button.mega-menu-button {
 
 .footer-column .newsletter-subscribe-button {
   background: var(--brand-turquoise) !important;
-  color: #fff !important;
+  color: var(--dark-grey) !important;
   border: none !important;
   padding: 12px 20px !important;
   font-family: var(--heading-font) !important;
@@ -1023,7 +1023,7 @@ button.mega-menu-button {
 
 .footer-info {
   font-size: 0.75rem;
-  color: #666;
+  color: #aaa;
 }
 
 .footer-payment-methods {
@@ -1035,17 +1035,17 @@ button.mega-menu-button {
 
 .footer-powered-by {
   font-size: 0.75rem;
-  color: #666;
+  color: #aaa;
 }
 
 .footer-powered-by a {
-  color: #888 !important;
+  color: #ccc !important;
   font-weight: 600;
 }
 
 .footer-powered-by-add-text {
   font-size: 0.75rem;
-  color: #666;
+  color: #aaa;
   position: relative;
   left: -4%;
 }

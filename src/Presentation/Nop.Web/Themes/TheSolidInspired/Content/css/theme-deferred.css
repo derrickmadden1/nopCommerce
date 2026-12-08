@@ -985,7 +985,7 @@
 
 .eu-cookie-bar-notification .ok-button {
   background: var(--brand-turquoise) !important;
-  color: #fff !important;
+  color: var(--dark-grey) !important;
   padding: 10px 25px !important;
   border-radius: 6px !important;
   font-weight: 600 !important;

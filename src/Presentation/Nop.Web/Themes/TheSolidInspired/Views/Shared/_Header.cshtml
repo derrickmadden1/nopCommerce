@@ -72,7 +72,7 @@
     /* Announcement Bar CLS Prevention: fixed height & line-height so font loading never shifts layout */
     .announcement-bar {
         background: var(--brand-turquoise, #26a69a) !important;
-        color: #fff !important;
+        color: var(--dark-grey, #1B1B1B) !important;
         min-height: 34px !important;
         height: 34px !important;
         line-height: 18px !important;
@@ -885,9 +885,9 @@
             <span>Cart</span>
         </button>
     }
-    <a href="@(headerLinksModel.IsAuthenticated ? Url.RouteUrl(NopRouteNames.General.CUSTOMER_INFO) : Url.RouteUrl(NopRouteNames.General.LOGIN))" class="mobile-bottom-nav-item @(isAccountPage ? "active" : "")" aria-label="My account">
+    <a href="@(headerLinksModel.IsAuthenticated ? Url.RouteUrl(NopRouteNames.General.CUSTOMER_INFO) : Url.RouteUrl(NopRouteNames.General.LOGIN))" class="mobile-bottom-nav-item @(isAccountPage ? "active" : "")" aria-label="@(headerLinksModel.IsAuthenticated ? "My account" : "Sign in")">
         <svg class="icon-svg" aria-hidden="true"><use href="#icon-user"></use></svg>
-        <span>Account</span>
+        <span>@(headerLinksModel.IsAuthenticated ? "Account" : "Sign in")</span>
     </a>
 </nav>
 
