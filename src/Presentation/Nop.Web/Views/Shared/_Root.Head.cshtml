@@ -13,7 +13,19 @@
 @inject SeoSettings seoSettings
 
 @{
-    if (catalogSettings.DisplayAllPicturesOnCatalogPages)
+    var currentController = ViewContext.RouteData.Values["controller"]?.ToString() ?? string.Empty;
+    var needsSwiper = catalogSettings.DisplayAllPicturesOnCatalogPages
+        && Context.Items.TryGetValue("NeedsSwiper", out var swiperFlag) && swiperFlag is true;
+    var needsFullJQueryUi = Context.Items.TryGetValue("NeedsFullJQueryUi", out var jquiFlag) && jquiFlag is true;
+    var needsValidation = !(currentController.Equals("Home", StringComparison.OrdinalIgnoreCase)
+        || currentController.Equals("Catalog", StringComparison.OrdinalIgnoreCase));
+    var needsCountrySelect = currentController.Equals("Checkout", StringComparison.OrdinalIgnoreCase)
+        || currentController.Equals("Customer", StringComparison.OrdinalIgnoreCase)
+        || currentController.Equals("ShoppingCart", StringComparison.OrdinalIgnoreCase)
+        || currentController.Equals("Vendor", StringComparison.OrdinalIgnoreCase)
+        || currentController.Equals("PayPalCommercePublic", StringComparison.OrdinalIgnoreCase);
+
+    if (needsSwiper)
     {
         NopHtml.AppendScriptParts(ResourceLocation.Footer, "~/lib_npm/swiper/swiper-bundle.min.js");
     }
@@ -21,22 +33,26 @@
     {
         NopHtml.AppendScriptParts(ResourceLocation.Footer, "~/js/public.filterlevelselect.js");
     }
-    NopHtml.AppendScriptParts(ResourceLocation.Footer, "~/js/public.countryselect.js");
+    if (needsCountrySelect)
+    {
+        NopHtml.AppendScriptParts(ResourceLocation.Footer, "~/js/public.countryselect.js");
+    }
     NopHtml.AppendScriptParts(ResourceLocation.Footer, "~/js/public.ajaxcart.js");
     NopHtml.AppendScriptParts(ResourceLocation.Footer, "~/js/public.common.js");
     NopHtml.AppendScriptParts(ResourceLocation.Footer, "~/js/emailLog.js");
-    //when jQuery migrate script logging is active you will see the log in the browser console
+    //only load jquery-migrate when diagnostic logging is explicitly enabled in admin
     if (commonSettings.JqueryMigrateScriptLoggingActive)
     {
         NopHtml.AppendScriptParts(ResourceLocation.Footer, "~/lib_npm/jquery-migrate/jquery-migrate.js");
     }
-    else
+    NopHtml.AppendScriptParts(ResourceLocation.Footer, needsFullJQueryUi
+        ? "~/lib_npm/jquery-ui-dist/jquery-ui.min.js"
+        : "~/js/jquery-ui-lite.js");
+    if (needsValidation)
     {
-        NopHtml.AppendScriptParts(ResourceLocation.Footer, "~/lib_npm/jquery-migrate/jquery-migrate.min.js");
+        NopHtml.AppendScriptParts(ResourceLocation.Footer, "~/lib_npm/jquery-validation-unobtrusive/jquery.validate.unobtrusive.min.js");
+        NopHtml.AppendScriptParts(ResourceLocation.Footer, "~/lib_npm/jquery-validation/jquery.validate.min.js");
     }
-    NopHtml.AppendScriptParts(ResourceLocation.Footer, "~/lib_npm/jquery-ui-dist/jquery-ui.min.js");
-    NopHtml.AppendScriptParts(ResourceLocation.Footer, "~/lib_npm/jquery-validation-unobtrusive/jquery.validate.unobtrusive.min.js");
-    NopHtml.AppendScriptParts(ResourceLocation.Footer, "~/lib_npm/jquery-validation/jquery.validate.min.js");
     NopHtml.AppendScriptParts(ResourceLocation.Footer, "~/lib_npm/jquery/jquery.min.js");
 
     //custom tag(s);
@@ -152,8 +168,9 @@
 
     @RenderBody()
 
-    <div id="seasonal-layer"></div>
-    <script src="~/js/seasonal-bg.js" defer></script>
+    @* Re-enable seasonal-bg.js when a season is turned on in wwwroot/js/seasonal-bg.js *@
+    @* <div id="seasonal-layer"></div> *@
+    @* <script src="~/js/seasonal-bg.js" defer></script> *@
     @NopHtml.GenerateScripts(ResourceLocation.Footer)
     @NopHtml.GenerateInlineScripts(ResourceLocation.Footer)
     @Html.Raw(commonSettings.FooterCustomHtml)

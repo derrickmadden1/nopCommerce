@@ -1,6 +1,7 @@
-﻿@model PriceRangeFilterModel
+@model PriceRangeFilterModel
 @{
     NopHtml.AddAsyncCssFileParts("~/lib_npm/jquery-ui-dist/jquery-ui.min.css");
+    Context.Items["NeedsFullJQueryUi"] = true;
 }
 
 <script asp-exclude-from-bundle="true" src="~/lib_npm/jquery-ui-touch-punch/jquery.ui.touch-punch.min.js" asp-location="Footer"></script>

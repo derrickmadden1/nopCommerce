@@ -553,7 +553,7 @@ else
             isCardSubmitting = true;
             if ($btn.length > 0) {
                 if (!$btn.data('original-label')) {
-                    $btn.data('original-label', $.trim($btn.text()));
+                    $btn.data('original-label', $btn.text().trim());
                 }
                 $btn.prop('disabled', true)
                     .attr('aria-disabled', 'true')

@@ -128,7 +128,7 @@
             if (id) {
                 var $label = $form.find('label[for="' + id.replace(/"/g, '\\"') + '"]').first();
                 if ($label.length > 0) {
-                    return $.trim($label.text()).replace(/[:*]\s*$/, '');
+                    return $label.text().trim().replace(/[:*]\s*$/, '');
                 }
             }
             return '';
@@ -140,7 +140,7 @@
 
             // Model-level server errors
             $form.find('.validation-summary-errors li').each(function () {
-                var text = $.trim($(this).text());
+                var text = $(this).text().trim();
                 if (text && !seen['model:' + text]) {
                     seen['model:' + text] = true;
                     items.push({ text: text, $field: null });
@@ -166,7 +166,7 @@
                 // Server-side field validation errors
                 $form.find('.field-validation-error').each(function () {
                     var $span = $(this);
-                    var msg = $.trim($span.text());
+                    var msg = $span.text().trim();
                     if (!msg) return;
                     var fieldName = $span.attr('data-valmsg-for');
                     var $field = fieldName
