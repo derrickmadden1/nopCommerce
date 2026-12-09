@@ -17,11 +17,13 @@
 
         @foreach (var hotspot in Model.Hotspots)
         {
-            var hasImage = !string.IsNullOrEmpty(hotspot.PictureUrl);
+            var thumbUrl = !string.IsNullOrEmpty(hotspot.ThumbnailUrl) ? hotspot.ThumbnailUrl : hotspot.PictureUrl;
+            var hasImage = !string.IsNullOrEmpty(thumbUrl);
             <div class="hotspot-marker @(hasImage ? "has-image" : "")" style="left: @(hotspot.PositionX)%; top: @(hotspot.PositionY)%;" data-product-id="@hotspot.ProductId">
                 @if (hasImage)
                 {
-                    <img src="@hotspot.PictureUrl" class="hotspot-product-thumbnail" alt="@hotspot.ProductName" width="64" height="64" loading="lazy" decoding="async" />
+                    var srcset = !string.IsNullOrEmpty(hotspot.Thumbnail2xUrl) ? $"{thumbUrl} 1x, {hotspot.Thumbnail2xUrl} 2x" : null;
+                    <img src="@thumbUrl" srcset="@srcset" class="hotspot-product-thumbnail" alt="@hotspot.ProductName" width="50" height="50" loading="lazy" decoding="async" />
                     <div class="hotspot-pulse product-pulse"></div>
                 }
                 else
@@ -40,7 +42,7 @@
 
     <div class="banner-mobile-wrapper">
         <div class="mobile-hero">
-            <img src="@Model.BackgroundPictureUrl" alt="@Model.HeroTitle" width="800" height="500" fetchpriority="high" loading="eager" decoding="async" />
+            <img src="@Model.BackgroundPictureUrl" alt="@Model.HeroTitle" width="800" height="449" fetchpriority="high" loading="eager" decoding="async" />
         </div>
         <div class="mobile-text">
             <h2>@Model.HeroTitle</h2>

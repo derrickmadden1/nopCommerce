@@ -1,3 +1,9 @@
+@using Nop.Core.Domain.Seo
+@using Nop.Services.Helpers
+
+@inject IWebHelper webHelper
+@inject SeoSettings seoSettings
+
 @{
     Layout = "_ColumnsOne";
     var azureKey = (string)ViewBag.AzureMapsKey;
@@ -6,17 +12,27 @@
     var lat = (decimal)ViewBag.DefaultLat;
     var lng = (decimal)ViewBag.DefaultLng;
 
-    if (ViewBag.SelectedMarket != null)
+    var baseMarketUrl = $"{webHelper.GetStoreLocation().TrimEnd('/')}/market-locations".ToLowerInvariant();
+    var selectedMarket = ViewBag.SelectedMarket as Nop.Plugin.Widgets.MarketLocator.Domain.MarketLocation;
+    var canonicalUrl = selectedMarket != null
+        ? $"{baseMarketUrl}?id={selectedMarket.Id}"
+        : baseMarketUrl;
+
+    if (seoSettings.CanonicalUrlsEnabled)
     {
-        var market = (Nop.Plugin.Widgets.MarketLocator.Domain.MarketLocation)ViewBag.SelectedMarket;
+        NopHtml.AddCanonicalUrlParts(canonicalUrl, false);
+    }
+
+    if (selectedMarket != null)
+    {
+        var market = selectedMarket;
         NopHtml.AddTitleParts(market.Name);
         var descriptionText = $"📍 {market.Address}. Join us at the {market.Name}! Dates: {market.UpcomingDates} · Hours: {market.Hours}";
         NopHtml.AddMetaDescriptionParts(descriptionText);
 
-        var ogUrl = $"{Context.Request.Scheme}://{Context.Request.Host}{Context.Request.Path}{Context.Request.QueryString}";
         NopHtml.AddHeadCustomParts($"<meta property=\"og:title\" content=\"{System.Net.WebUtility.HtmlEncode(market.Name)}\" />");
         NopHtml.AddHeadCustomParts($"<meta property=\"og:description\" content=\"{System.Net.WebUtility.HtmlEncode(descriptionText)}\" />");
-        NopHtml.AddHeadCustomParts($"<meta property=\"og:url\" content=\"{System.Net.WebUtility.HtmlEncode(ogUrl)}\" />");
+        NopHtml.AddHeadCustomParts($"<meta property=\"og:url\" content=\"{System.Net.WebUtility.HtmlEncode(canonicalUrl)}\" />");
         NopHtml.AddHeadCustomParts("<meta property=\"og:type\" content=\"website\" />");
 
         if (hasAzure)

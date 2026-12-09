@@ -25,6 +25,8 @@ namespace Nop.Plugin.Widgets.ShoppableBanner.Models
         public decimal PositionX { get; set; }
         public decimal PositionY { get; set; }
         public string PictureUrl { get; set; }
+        public string ThumbnailUrl { get; set; }
+        public string Thumbnail2xUrl { get; set; }
         public string Price { get; set; }
         public bool ShowOnMobile { get; set; } = true;
     }

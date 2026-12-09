@@ -61,12 +61,16 @@ namespace Nop.Plugin.Widgets.ShoppableBanner.Components
                     var productPictures = await _productService.GetProductPicturesByProductIdAsync(product.Id);
                     var firstProductPicture = productPictures.FirstOrDefault();
                     var pictureUrl = string.Empty;
+                    var thumbnailUrl = string.Empty;
+                    var thumbnail2xUrl = string.Empty;
                     if (firstProductPicture != null)
                     {
                         var picture = await _pictureService.GetPictureByIdAsync(firstProductPicture.PictureId);
                         if (picture != null)
                         {
                             pictureUrl = (await _pictureService.GetPictureUrlAsync(picture, 150)).Url;
+                            thumbnailUrl = (await _pictureService.GetPictureUrlAsync(picture, 50)).Url;
+                            thumbnail2xUrl = (await _pictureService.GetPictureUrlAsync(picture, 100)).Url;
                         }
                     }
 
@@ -80,6 +84,8 @@ namespace Nop.Plugin.Widgets.ShoppableBanner.Components
                         PositionX = hotspot.PositionX,
                         PositionY = hotspot.PositionY,
                         PictureUrl = pictureUrl,
+                        ThumbnailUrl = thumbnailUrl,
+                        Thumbnail2xUrl = thumbnail2xUrl,
                         Price = formattedPrice,
                         ShowOnMobile = hotspot.ShowOnMobile
                     });

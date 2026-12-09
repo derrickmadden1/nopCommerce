@@ -1,4 +1,8 @@
 @model NewProductsModel
+
+@using Nop.Core.Domain.Seo
+
+@inject SeoSettings seoSettings
 @{
     Layout = "_ColumnsTwo";
 
@@ -6,6 +10,13 @@
     NopHtml.AddTitleParts(T("PageTitle.NewProducts").Text);
     //page class
     NopHtml.AppendPageCssClassParts("html-recently-added-products-page");
+
+    //canonical URL
+    if (seoSettings.CanonicalUrlsEnabled)
+    {
+        var newProductsUrl = Url.RouteUrl(NopRouteNames.General.NEW_PRODUCTS, null, webHelper.GetCurrentRequestProtocol())?.ToLowerInvariant();
+        NopHtml.AddCanonicalUrlParts(newProductsUrl, seoSettings.QueryStringInCanonicalUrlsEnabled);
+    }
 }
 <div class="page recently-added-products-page">
     <div class="page-title">

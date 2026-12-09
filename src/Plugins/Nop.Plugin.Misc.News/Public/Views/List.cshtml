@@ -1,4 +1,8 @@
-﻿@model NewsItemListModel
+@model NewsItemListModel
+
+@using Nop.Core.Domain.Seo
+
+@inject SeoSettings seoSettings
 
 @{
     Layout = "_ColumnsTwo";
@@ -7,6 +11,13 @@
     NopHtml.AddTitleParts(T("Plugins.Misc.News.PageTitle.NewsArchive").Text);
     //page class
     NopHtml.AppendPageCssClassParts("html-news-list-page");
+
+    //canonical URL
+    if (seoSettings.CanonicalUrlsEnabled)
+    {
+        var newsUrl = Url.RouteUrl(NewsDefaults.Routes.Public.NewsArchive, null, webHelper.GetCurrentRequestProtocol())?.ToLowerInvariant();
+        NopHtml.AddCanonicalUrlParts(newsUrl, seoSettings.QueryStringInCanonicalUrlsEnabled);
+    }
 }
 <div class="page news-list-page">
     <div class="page-title">

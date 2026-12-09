@@ -1,6 +1,11 @@
-﻿@model BlogPostListModel
+@model BlogPostListModel
 
 @using Nop.Core.Domain.Blogs
+@using Nop.Core.Domain.Seo
+@using Nop.Services.Helpers
+
+@inject IWebHelper webHelper
+@inject SeoSettings seoSettings
 
 @{
     Layout = "_ColumnsTwo";
@@ -9,6 +14,18 @@
     NopHtml.AddTitleParts(T("PageTitle.Blog").Text);
     //page class
     NopHtml.AppendPageCssClassParts("html-blog-page");
+
+    //canonical URL
+    if (seoSettings.CanonicalUrlsEnabled)
+    {
+        var blogUrl = !string.IsNullOrEmpty(Model.PagingFilteringContext.Tag)
+            ? Url.RouteUrl(NopRouteNames.Standard.BLOG_BY_TAG, new { tag = Model.PagingFilteringContext.Tag }, webHelper.GetCurrentRequestProtocol())?.ToLowerInvariant()
+            : Model.PagingFilteringContext.GetParsedMonth().HasValue
+                ? Url.RouteUrl(NopRouteNames.Standard.BLOG_BY_MONTH, new { month = Model.PagingFilteringContext.Month }, webHelper.GetCurrentRequestProtocol())?.ToLowerInvariant()
+                : Url.RouteUrl(NopRouteNames.General.BLOG, null, webHelper.GetCurrentRequestProtocol())?.ToLowerInvariant();
+
+        NopHtml.AddCanonicalUrlParts(blogUrl, seoSettings.QueryStringInCanonicalUrlsEnabled);
+    }
 }
 @section left {
     @await Component.InvokeAsync(typeof(WidgetViewComponent), new { widgetZone = PublicWidgetZones.LeftSideColumnBlogBefore, additionalData = Model })

@@ -271,7 +271,7 @@
     .mobile-hero img {
         width: 100%;
         height: auto;
-        aspect-ratio: 800 / 500;
+        aspect-ratio: 800 / 449;
         display: block;
         object-fit: cover;
     }
