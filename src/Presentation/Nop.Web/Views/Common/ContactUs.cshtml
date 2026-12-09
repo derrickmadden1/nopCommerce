@@ -1,4 +1,10 @@
-﻿@model ContactUsModel
+@model ContactUsModel
+
+@using Nop.Core.Domain.Seo
+@using Nop.Services.Helpers
+
+@inject IWebHelper webHelper
+@inject SeoSettings seoSettings
 @{
     Layout = "_ColumnsOne";
 
@@ -6,6 +12,13 @@
     NopHtml.AddTitleParts(T("PageTitle.ContactUs").Text);
     //page class
     NopHtml.AppendPageCssClassParts("html-contact-page");
+
+    //canonical URL
+    if (seoSettings.CanonicalUrlsEnabled)
+    {
+        var contactUsUrl = Url.RouteUrl(NopRouteNames.General.CONTACT_US, null, webHelper.GetCurrentRequestProtocol())?.ToLowerInvariant();
+        NopHtml.AddCanonicalUrlParts(contactUsUrl, seoSettings.QueryStringInCanonicalUrlsEnabled);
+    }
 }
 <div class="page contact-page">
     <div class="page-title">

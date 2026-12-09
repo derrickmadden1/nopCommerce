@@ -1,5 +1,12 @@
-﻿@inject Nop.Services.Html.IHtmlFormatter htmlFormatter
 @model BlogPostModel
+
+@using Nop.Core.Domain.Blogs
+@using Nop.Core.Domain.Seo
+@using Nop.Services.Helpers
+
+@inject Nop.Services.Html.IHtmlFormatter htmlFormatter
+@inject IWebHelper webHelper
+@inject SeoSettings seoSettings
 @{
     Layout = "_ColumnsTwo";
 
@@ -10,6 +17,13 @@
     NopHtml.AddMetaKeywordParts(Model.MetaKeywords);
     //page class
     NopHtml.AppendPageCssClassParts("html-blogpost-page");
+
+    //canonical URL
+    if (seoSettings.CanonicalUrlsEnabled)
+    {
+        var blogPostUrl = (await NopUrl.RouteGenericUrlAsync<BlogPost>(new { SeName = Model.SeName }, webHelper.GetCurrentRequestProtocol())).ToLowerInvariant();
+        NopHtml.AddCanonicalUrlParts(blogPostUrl, seoSettings.QueryStringInCanonicalUrlsEnabled);
+    }
 }
 @section left {
     @await Component.InvokeAsync(typeof(WidgetViewComponent), new { widgetZone = PublicWidgetZones.LeftSideColumnBlogBefore, additionalData = Model })

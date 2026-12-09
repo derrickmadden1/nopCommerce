@@ -29,21 +29,24 @@ public partial class MarketLocatorController : Controller
     [HttpGet, Route("market-locations")]
     public async Task<IActionResult> Index(int? id)
     {
+        if (id.HasValue || Request.Query.ContainsKey("id"))
+        {
+            if (!id.HasValue || id.Value <= 0)
+                return NotFound();
+
+            var location = await _locationService.GetByIdAsync(id.Value);
+            if (location is null || !location.Published)
+                return NotFound();
+
+            ViewBag.SelectedMarket = location;
+        }
+
         var settings = await _settingService.LoadSettingAsync<MarketLocatorSettings>();
         ViewBag.AzureMapsKey = settings.AzureMapsKey;
         ViewBag.DefaultZoom  = settings.DefaultZoom;
         ViewBag.DefaultLat   = settings.DefaultLatitude;
         ViewBag.DefaultLng   = settings.DefaultLongitude;
         ViewBag.SelectedId   = id;
-
-        if (id.HasValue)
-        {
-            var location = await _locationService.GetByIdAsync(id.Value);
-            if (location != null && location.Published)
-            {
-                ViewBag.SelectedMarket = location;
-            }
-        }
 
         return View("~/Plugins/Widgets.MarketLocator/Views/MarketLocator/Index.cshtml");
     }

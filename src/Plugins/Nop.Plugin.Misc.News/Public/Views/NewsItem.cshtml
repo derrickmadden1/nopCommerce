@@ -1,4 +1,8 @@
-﻿@model NewsItemModel
+@model NewsItemModel
+
+@using Nop.Core.Domain.Seo
+
+@inject SeoSettings seoSettings
 
 @{
     Layout = "_ColumnsTwo";
@@ -10,6 +14,13 @@
     NopHtml.AddMetaKeywordParts(Model.MetaKeywords);
     //page class
     NopHtml.AppendPageCssClassParts("html-news-item-page");
+
+    //canonical URL
+    if (seoSettings.CanonicalUrlsEnabled)
+    {
+        var newsItemUrl = (await NopUrl.RouteGenericUrlAsync<NewsItem>(new { SeName = Model.SeName }, webHelper.GetCurrentRequestProtocol())).ToLowerInvariant();
+        NopHtml.AddCanonicalUrlParts(newsItemUrl, seoSettings.QueryStringInCanonicalUrlsEnabled);
+    }
 }
 
 <div class="page news-item-page">

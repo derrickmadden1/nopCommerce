@@ -1,4 +1,8 @@
 @model AllProductsModel
+
+@using Nop.Core.Domain.Seo
+
+@inject SeoSettings seoSettings
 @{
     Layout = "_ColumnsTwo";
 
@@ -6,6 +10,13 @@
     NopHtml.AddTitleParts("All Products");
     //page class
     NopHtml.AppendPageCssClassParts("html-all-products-page");
+
+    //canonical URL
+    if (seoSettings.CanonicalUrlsEnabled)
+    {
+        var allProductsUrl = Url.RouteUrl(NopRouteNames.General.ALL_PRODUCTS, null, webHelper.GetCurrentRequestProtocol())?.ToLowerInvariant();
+        NopHtml.AddCanonicalUrlParts(allProductsUrl, seoSettings.QueryStringInCanonicalUrlsEnabled);
+    }
 }
 <style>
     .all-products-filters {
