@@ -10,16 +10,14 @@
     <div class="cards-group">
         <div class="card card-default">
             <div class="card-header">
-                <i class="fas fa-shipping-fast"></i> Royal Mail Web Tracking Configuration
+                <i class="fas fa-shipping-fast"></i> Royal Mail Web Tracking (Always-On Fallback)
             </div>
             <div class="card-body">
                 <div class="callout callout-info">
                     <h5><i class="icon fas fa-info-circle"></i> Direct Web Tracking Active</h5>
                     <p>
-                        Shipment tracking numbers entered for Royal Mail shipments (e.g. <code>YD 0260 6106 9GB</code>) will automatically link directly to Royal Mail's official public tracking portal. Both customers and store administrators can click the tracking number to view full tracking history, signature confirmation, safeplace photos, and GPS delivery maps.
-                    </p>
-                    <p class="mb-0">
-                        <em>Note: Direct Tracking API access requires an enterprise OBA account posting 25k+ tracked items/year. Web tracking links do not require API access or credentials.</em>
+                        Shipment tracking numbers entered for Royal Mail shipments (e.g. <code>YD 0260 6106 9GB</code>) always link directly to Royal Mail's official public tracking portal.
+                        When Ship24's monthly free-plan quota is reached (e.g. shipment #11+), shipments seamlessly fall back to this tracking link without interrupting dispatch.
                     </p>
                 </div>
                 <div class="form-group row">
@@ -32,6 +30,120 @@
                         <span asp-validation-for="WebTrackingUrlFormat"></span>
                     </div>
                 </div>
+            </div>
+        </div>
+
+        <div class="card card-default">
+            <div class="card-header">
+                <i class="fas fa-satellite-dish"></i> Ship24 Automated Delivery Tracking
+            </div>
+            <div class="card-body">
+                <div class="callout @(Model.IsQuotaExhausted ? "callout-warning" : "callout-success")">
+                    <h5>
+                        <i class="icon fas @(Model.IsQuotaExhausted ? "fa-exclamation-triangle" : "fa-chart-bar")"></i>
+                        Monthly Quota (@Model.CurrentQuotaMonth UTC):
+                        <strong>@Model.TrackedThisMonth / @(Model.Ship24MonthlyQuotaLimit > 0 ? Model.Ship24MonthlyQuotaLimit.ToString() : "Unlimited")</strong> tracked
+                        @if (Model.FallbackThisMonth > 0)
+                        {
+                            <span class="badge badge-warning ml-2">@Model.FallbackThisMonth link-only fallback</span>
+                        }
+                    </h5>
+                    <p class="mb-1">
+                        <strong>Ship24 Webhook URL:</strong> <code>@Model.WebhookUrl</code>
+                    </p>
+                    <p class="mb-0 text-muted">
+                        Paste this URL into your Ship24 Dashboard under Webhooks and copy the generated Webhook Secret below. Ship24 sends updates with an <code>Authorization: Bearer &lt;secret&gt;</code> header, and the scheduled task polls active trackers as a backup.
+                    </p>
+                </div>
+
+                <div class="form-group row">
+                    <div class="col-md-3">
+                        <nop-override-store-checkbox asp-for="Ship24Enabled_OverrideForStore" asp-input="Ship24Enabled" asp-store-scope="@Model.ActiveStoreScopeConfiguration" />
+                        <nop-label asp-for="Ship24Enabled" />
+                    </div>
+                    <div class="col-md-9">
+                        <nop-editor asp-for="Ship24Enabled" />
+                        <span asp-validation-for="Ship24Enabled"></span>
+                    </div>
+                </div>
+
+                <div class="form-group row">
+                    <div class="col-md-3">
+                        <nop-override-store-checkbox asp-for="Ship24ApiKey_OverrideForStore" asp-input="Ship24ApiKey" asp-store-scope="@Model.ActiveStoreScopeConfiguration" />
+                        <nop-label asp-for="Ship24ApiKey" />
+                    </div>
+                    <div class="col-md-9">
+                        <nop-editor asp-for="Ship24ApiKey" />
+                        <span asp-validation-for="Ship24ApiKey"></span>
+                    </div>
+                </div>
+
+                <div class="form-group row">
+                    <div class="col-md-3">
+                        <nop-override-store-checkbox asp-for="Ship24WebhookSecret_OverrideForStore" asp-input="Ship24WebhookSecret" asp-store-scope="@Model.ActiveStoreScopeConfiguration" />
+                        <nop-label asp-for="Ship24WebhookSecret" />
+                    </div>
+                    <div class="col-md-9">
+                        <nop-editor asp-for="Ship24WebhookSecret" />
+                        <span asp-validation-for="Ship24WebhookSecret"></span>
+                    </div>
+                </div>
+
+                <div class="form-group row">
+                    <div class="col-md-3">
+                        <nop-override-store-checkbox asp-for="Ship24MonthlyQuotaLimit_OverrideForStore" asp-input="Ship24MonthlyQuotaLimit" asp-store-scope="@Model.ActiveStoreScopeConfiguration" />
+                        <nop-label asp-for="Ship24MonthlyQuotaLimit" />
+                    </div>
+                    <div class="col-md-9">
+                        <nop-editor asp-for="Ship24MonthlyQuotaLimit" />
+                        <span asp-validation-for="Ship24MonthlyQuotaLimit"></span>
+                    </div>
+                </div>
+
+                <div class="form-group row">
+                    <div class="col-md-3">
+                        <nop-override-store-checkbox asp-for="Ship24CourierCode_OverrideForStore" asp-input="Ship24CourierCode" asp-store-scope="@Model.ActiveStoreScopeConfiguration" />
+                        <nop-label asp-for="Ship24CourierCode" />
+                    </div>
+                    <div class="col-md-9">
+                        <nop-editor asp-for="Ship24CourierCode" />
+                        <span asp-validation-for="Ship24CourierCode"></span>
+                    </div>
+                </div>
+
+                <div class="form-group row">
+                    <div class="col-md-3">
+                        <nop-override-store-checkbox asp-for="Ship24NotifyCustomerOnDelivery_OverrideForStore" asp-input="Ship24NotifyCustomerOnDelivery" asp-store-scope="@Model.ActiveStoreScopeConfiguration" />
+                        <nop-label asp-for="Ship24NotifyCustomerOnDelivery" />
+                    </div>
+                    <div class="col-md-9">
+                        <nop-editor asp-for="Ship24NotifyCustomerOnDelivery" />
+                        <span asp-validation-for="Ship24NotifyCustomerOnDelivery"></span>
+                    </div>
+                </div>
+
+                <div class="form-group row">
+                    <div class="col-md-3">
+                        <nop-override-store-checkbox asp-for="Ship24PollingEnabled_OverrideForStore" asp-input="Ship24PollingEnabled" asp-store-scope="@Model.ActiveStoreScopeConfiguration" />
+                        <nop-label asp-for="Ship24PollingEnabled" />
+                    </div>
+                    <div class="col-md-9">
+                        <nop-editor asp-for="Ship24PollingEnabled" />
+                        <span asp-validation-for="Ship24PollingEnabled"></span>
+                    </div>
+                </div>
+
+                <div class="form-group row">
+                    <div class="col-md-3">
+                        <nop-override-store-checkbox asp-for="Ship24PollingIntervalMinutes_OverrideForStore" asp-input="Ship24PollingIntervalMinutes" asp-store-scope="@Model.ActiveStoreScopeConfiguration" />
+                        <nop-label asp-for="Ship24PollingIntervalMinutes" />
+                    </div>
+                    <div class="col-md-9">
+                        <nop-editor asp-for="Ship24PollingIntervalMinutes" />
+                        <span asp-validation-for="Ship24PollingIntervalMinutes"></span>
+                    </div>
+                </div>
+
                 <div class="form-group row">
                     <div class="col-md-9 offset-md-3">
                         <button type="submit" name="save" class="btn btn-primary">
@@ -43,3 +155,64 @@
         </div>
     </div>
 </form>
+
+<div class="cards-group mt-3">
+    <div class="card card-default">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <span><i class="fas fa-list"></i> Recent Ship24 Tracked Shipments</span>
+            <form asp-controller="RoyalMailShipping" asp-action="SyncNow" method="post" class="mb-0">
+                <button type="submit" class="btn btn-sm btn-outline-primary">
+                    <i class="fas fa-sync-alt"></i> Sync Active Shipments Now
+                </button>
+            </form>
+        </div>
+        <div class="card-body">
+            @if (Model.RecentTrackings == null || !Model.RecentTrackings.Any())
+            {
+                <p class="text-muted mb-0">No Ship24 tracking records yet. Dispatched Royal Mail shipments with tracking numbers will appear here once Ship24 is enabled.</p>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table table-bordered table-striped table-sm mb-0">
+                        <thead>
+                            <tr>
+                                <th>Order #</th>
+                                <th>Shipment #</th>
+                                <th>Tracking Number</th>
+                                <th>Status</th>
+                                <th>Milestone</th>
+                                <th>Customer Emailed</th>
+                                <th>Updated (UTC)</th>
+                                <th>Notes / Fallback</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in Model.RecentTrackings)
+                            {
+                                var badgeClass = item.Status switch
+                                {
+                                    RoyalMailDefaults.TrackingStatus.Delivered => "badge-success",
+                                    RoyalMailDefaults.TrackingStatus.Registered => "badge-info",
+                                    RoyalMailDefaults.TrackingStatus.QuotaExceeded => "badge-warning",
+                                    RoyalMailDefaults.TrackingStatus.Failed => "badge-danger",
+                                    _ => "badge-secondary"
+                                };
+                                <tr>
+                                    <td>@item.OrderId</td>
+                                    <td>@item.ShipmentId</td>
+                                    <td><code>@item.TrackingNumber</code></td>
+                                    <td><span class="badge @badgeClass">@item.Status</span></td>
+                                    <td>@(string.IsNullOrWhiteSpace(item.StatusMilestone) ? "-" : item.StatusMilestone)</td>
+                                    <td>@(item.DeliveryNotified ? "Yes" : "No")</td>
+                                    <td>@item.UpdatedOnUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                                    <td>@(string.IsNullOrWhiteSpace(item.LastError) ? "-" : item.LastError)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+</div>
