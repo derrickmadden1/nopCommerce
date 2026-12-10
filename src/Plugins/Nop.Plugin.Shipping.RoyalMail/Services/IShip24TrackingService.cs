@@ -19,7 +19,7 @@ public interface IShip24TrackingService
     /// <summary>
     /// Registers a shipped Royal Mail shipment with Ship24 (or records a graceful quota fallback)
     /// </summary>
-    Task RegisterShipmentAsync(Shipment shipment, CancellationToken cancellationToken = default);
+    Task<Ship24RegistrationResult> RegisterShipmentAsync(Shipment shipment, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Validates and processes an incoming Ship24 webhook payload

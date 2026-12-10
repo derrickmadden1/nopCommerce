@@ -8,6 +8,7 @@ using Nop.Services.Localization;
 using Nop.Services.Messages;
 using Nop.Services.ScheduleTasks;
 using Nop.Services.Security;
+using Nop.Services.Shipping;
 using Nop.Web.Framework;
 using Nop.Web.Framework.Controllers;
 using Nop.Web.Framework.Mvc.Filters;
@@ -26,6 +27,8 @@ public class RoyalMailShippingController : BasePluginController
     private readonly IScheduleTaskService _scheduleTaskService;
     private readonly ISettingService _settingService;
     private readonly IShip24TrackingService _ship24TrackingService;
+    private readonly IShipmentService _shipmentService;
+    private readonly IShippingPluginManager _shippingPluginManager;
     private readonly IStoreContext _storeContext;
     private readonly IWebHelper _webHelper;
 
@@ -38,6 +41,8 @@ public class RoyalMailShippingController : BasePluginController
         IScheduleTaskService scheduleTaskService,
         ISettingService settingService,
         IShip24TrackingService ship24TrackingService,
+        IShipmentService shipmentService,
+        IShippingPluginManager shippingPluginManager,
         IStoreContext storeContext,
         IWebHelper webHelper)
     {
@@ -46,6 +51,8 @@ public class RoyalMailShippingController : BasePluginController
         _scheduleTaskService = scheduleTaskService;
         _settingService = settingService;
         _ship24TrackingService = ship24TrackingService;
+        _shipmentService = shipmentService;
+        _shippingPluginManager = shippingPluginManager;
         _storeContext = storeContext;
         _webHelper = webHelper;
     }
@@ -67,6 +74,7 @@ public class RoyalMailShippingController : BasePluginController
 
         var quotaUsage = await _ship24TrackingService.GetCurrentMonthQuotaUsageAsync();
         var recentRecords = await _ship24TrackingService.GetRecentTrackingRecordsAsync(20);
+        var isProviderActive = await _shippingPluginManager.IsPluginActiveAsync(RoyalMailDefaults.SystemName);
 
         var storeLocation = _webHelper.GetStoreLocation(useSsl: true).TrimEnd('/');
         var webhookUrl = $"{storeLocation}/{RoyalMailDefaults.Ship24WebhookRoutePattern}";
@@ -89,6 +97,7 @@ public class RoyalMailShippingController : BasePluginController
                 ? royalMailSettings.Ship24PollingIntervalMinutes
                 : RoyalMailDefaults.Ship24DefaultPollingIntervalMinutes,
             ActiveStoreScopeConfiguration = storeScope,
+            IsProviderActive = isProviderActive,
             WebhookUrl = webhookUrl,
             CurrentQuotaMonth = quotaUsage.YearMonth,
             TrackedThisMonth = quotaUsage.TrackedThisMonth,
@@ -177,6 +186,32 @@ public class RoyalMailShippingController : BasePluginController
             message += " Stopped early due to Ship24 rate/quota limit.";
 
         _notificationService.SuccessNotification(message);
+
+        return RedirectToAction(nameof(Configure));
+    }
+
+    [HttpPost]
+    [CheckPermission(StandardPermission.Configuration.MANAGE_SHIPPING_SETTINGS)]
+    public async Task<IActionResult> TrackShipment(int shipmentId)
+    {
+        if (shipmentId <= 0)
+        {
+            _notificationService.WarningNotification("Please enter a valid Shipment #.");
+            return RedirectToAction(nameof(Configure));
+        }
+
+        var shipment = await _shipmentService.GetShipmentByIdAsync(shipmentId);
+        if (shipment == null)
+        {
+            _notificationService.WarningNotification($"Shipment #{shipmentId} was not found.");
+            return RedirectToAction(nameof(Configure));
+        }
+
+        var result = await _ship24TrackingService.RegisterShipmentAsync(shipment);
+        if (result.Registered)
+            _notificationService.SuccessNotification(result.Message);
+        else
+            _notificationService.WarningNotification(result.Message);
 
         return RedirectToAction(nameof(Configure));
     }

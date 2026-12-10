@@ -47,6 +47,7 @@ public record ConfigurationModel : BaseNopModel
     public bool Ship24PollingIntervalMinutes_OverrideForStore { get; set; }
 
     // Read-only operational dashboard fields
+    public bool IsProviderActive { get; set; }
     public string WebhookUrl { get; set; }
     public string CurrentQuotaMonth { get; set; }
     public int TrackedThisMonth { get; set; }
