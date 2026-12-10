@@ -6,7 +6,7 @@
       // Remove any existing message rows first to avoid duplicates
       $(".spend-more-row").remove();
 
-      var totalInfo = $(".total-info");
+      var totalInfo = $(".total-info").first();
       if (totalInfo.length === 0) return;
 
       // Check if "Pick up in store" is selected
@@ -21,16 +21,20 @@
          return;
       }
 
+      var isSelectedEligible = totalInfo.attr("data-selected-shipping-eligible") !== "false";
+      if (!isSelectedEligible) {
+         return;
+      }
+
       var threshold = parseFloat(totalInfo.attr("data-free-shipping-value"));
       if (isNaN(threshold) || threshold <= 0) {
          threshold = 40;
       }
 
       var eligibleMethods = (totalInfo.attr("data-free-shipping-methods") || "").trim();
-      var isSelectedEligible = totalInfo.attr("data-selected-shipping-eligible") !== "false";
 
       function parseValue(selector) {
-         var element = $(selector + " .value-summary");
+         var element = totalInfo.find(selector + " .value-summary");
          if (element.length === 0) return 0;
          // Remove all non-numeric characters except for decimal point and minus sign
          var text = element[0].innerText.replace(/[^\d.-]/g, "");
@@ -42,7 +46,12 @@
       var orderTotalDiscount = parseValue(".discount-total");
 
       var effectiveSubtotal = subtotal + subtotalDiscount + orderTotalDiscount;
-      var spendMore = threshold - effectiveSubtotal;
+      // nopCommerce evaluates free shipping strictly over X (subTotal > FreeShippingOverXValue).
+      // When X ends in .99 (e.g. 39.99 for £40.00+), the minimum qualifying subtotal is X + 0.01.
+      var qualifyingSubtotal = (Math.round(threshold * 100) % 100 === 99)
+         ? Math.round((threshold + 0.01) * 100) / 100
+         : threshold;
+      var spendMore = Math.round((qualifyingSubtotal - effectiveSubtotal) * 100) / 100;
       var deliveryLabel = eligibleMethods ? (eligibleMethods + ' delivery') : 'delivery';
       var spendMoreMessage = eligibleMethods
          ? 'Free ' + deliveryLabel + ' on orders over £' + threshold.toFixed(2)
@@ -50,29 +59,32 @@
 
       if (spendMore <= 10) {
          if (spendMore <= 0) {
-            if (eligibleMethods && !isSelectedEligible) {
-               spendMoreMessage = 'Free ' + deliveryLabel + ' available';
-            } else {
-               spendMoreMessage = eligibleMethods ? 'Free ' + deliveryLabel : 'Free delivery';
-            }
+            spendMoreMessage = eligibleMethods ? 'Free ' + deliveryLabel : 'Free delivery';
          } else {
             spendMoreMessage = 'Spend another £' + spendMore.toFixed(2) + ' for free ' + deliveryLabel;
          }
       }
 
-      $(".order-total").after('<tr class="spend-more-row"><td colspan="2">' + spendMoreMessage + '</td></tr>');
+      totalInfo.find(".order-total").after('<tr class="spend-more-row"><td colspan="2">' + spendMoreMessage + '</td></tr>');
    }
 
+   window.updateSpendMoreMessage = updateSpendMoreMessage;
+
    $(document).ready(function () {
+      updateSpendMoreMessage();
+   });
+
+   $(document).on("ordertotals:updated", function () {
       updateSpendMoreMessage();
    });
 
    // Re-run when the cart is updated via AJAX
    $(document).ajaxComplete(function (event, xhr, settings) {
       // Trigger for any ShoppingCart or Shipping related updates
-      if (settings.url.indexOf("ShoppingCart") !== -1 ||
-         settings.url.indexOf("EstimateShipping") !== -1 ||
-         settings.url.indexOf("checkout") !== -1) {
+      var url = (settings && settings.url ? settings.url : "").toLowerCase();
+      if (url.indexOf("shoppingcart") !== -1 ||
+         url.indexOf("estimateshipping") !== -1 ||
+         url.indexOf("checkout") !== -1) {
          // Delay slightly to ensure DOM is fully updated and rendered
          setTimeout(updateSpendMoreMessage, 200);
       }

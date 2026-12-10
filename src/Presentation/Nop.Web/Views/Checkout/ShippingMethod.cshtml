@@ -1,4 +1,4 @@
-﻿@model CheckoutShippingMethodModel
+@model CheckoutShippingMethodModel
 @{
     Layout = "_ColumnsOne";
 
@@ -62,6 +62,45 @@
                         <div class="buttons">
                             <button type="submit" name="nextstep" class="button-1 shipping-method-next-step-button">@T("Checkout.NextButton")</button>
                         </div>
+                        <script asp-location="Footer">
+                            $(function() {
+                                var lastSyncedOption = $('.shipping-method-page input[name="shippingoption"]:checked').val();
+
+                                $('.shipping-method-page').on('change', 'input[name="shippingoption"]', function() {
+                                    var shippingOptionValue = $(this).val();
+                                    if (!shippingOptionValue || shippingOptionValue === lastSyncedOption) {
+                                        return;
+                                    }
+                                    var previousOption = lastSyncedOption;
+                                    lastSyncedOption = shippingOptionValue;
+
+                                    var postData = { shippingoption: shippingOptionValue };
+                                    addAntiForgeryToken(postData);
+
+                                    $.ajax({
+                                        cache: false,
+                                        url: '@Url.Action("UpdateShippingMethodOrderTotals", "Checkout")?.ToLowerInvariant()',
+                                        type: 'POST',
+                                        data: postData,
+                                        success: function(response) {
+                                            if (response && response.success && response.ordertotalssectionhtml) {
+                                                $('.order-summary .total-info, .total-info').first().replaceWith(response.ordertotalssectionhtml);
+                                                if (typeof window.updateSpendMoreMessage === 'function') {
+                                                    window.updateSpendMoreMessage();
+                                                } else {
+                                                    $(document).trigger('ordertotals:updated');
+                                                }
+                                            } else {
+                                                lastSyncedOption = previousOption;
+                                            }
+                                        },
+                                        error: function() {
+                                            lastSyncedOption = previousOption;
+                                        }
+                                    });
+                                });
+                            });
+                        </script>
                     }
                     else
                     {

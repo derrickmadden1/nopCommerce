@@ -54,6 +54,8 @@
 
                         <script asp-location="Footer">
                             $(function() {
+                                var lastSyncedOption = $('.method-grid-modern input[type="radio"]:checked').val();
+
                                 function syncShippingSelection() {
                                     $('.method-grid-modern .method-card-modern').each(function() {
                                         var $card = $(this);
@@ -62,17 +64,52 @@
                                     });
                                 }
 
+                                function refreshOrderTotalsForShippingOption(shippingOptionValue) {
+                                    if (!shippingOptionValue || shippingOptionValue === lastSyncedOption) {
+                                        return;
+                                    }
+                                    var previousOption = lastSyncedOption;
+                                    lastSyncedOption = shippingOptionValue;
+
+                                    var postData = { shippingoption: shippingOptionValue };
+                                    addAntiForgeryToken(postData);
+
+                                    $.ajax({
+                                        cache: false,
+                                        url: '@Url.Action("UpdateShippingMethodOrderTotals", "Checkout")?.ToLowerInvariant()',
+                                        type: 'POST',
+                                        data: postData,
+                                        success: function(response) {
+                                            if (response && response.success && response.ordertotalssectionhtml) {
+                                                $('.order-summary .total-info, .total-info').first().replaceWith(response.ordertotalssectionhtml);
+                                                if (typeof window.updateSpendMoreMessage === 'function') {
+                                                    window.updateSpendMoreMessage();
+                                                } else {
+                                                    $(document).trigger('ordertotals:updated');
+                                                }
+                                            } else {
+                                                lastSyncedOption = previousOption;
+                                            }
+                                        },
+                                        error: function() {
+                                            lastSyncedOption = previousOption;
+                                        }
+                                    });
+                                }
+
                                 $('.method-grid-modern').on('change', 'input[type="radio"]', function() {
                                     syncShippingSelection();
+                                    refreshOrderTotalsForShippingOption($(this).val());
                                 });
 
                                 $('.method-grid-modern').on('click', '.method-card-modern', function(e) {
-                                    var $radio = $(this).find('input[type="radio"]');
-                                    if (!$(e.target).is('input[type="radio"]')) {
-                                        $radio.prop('checked', true);
+                                    if ($(e.target).is('input[type="radio"]') || $(e.target).closest('label').length > 0) {
+                                        return;
                                     }
-                                    syncShippingSelection();
-                                    $radio.trigger('change');
+                                    var $radio = $(this).find('input[type="radio"]');
+                                    if (!$radio.is(':checked')) {
+                                        $radio.prop('checked', true).trigger('change');
+                                    }
                                 });
 
                                 syncShippingSelection();

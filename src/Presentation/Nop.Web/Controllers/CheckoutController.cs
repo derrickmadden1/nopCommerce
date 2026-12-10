@@ -20,6 +20,7 @@ using Nop.Services.Orders;
 using Nop.Services.Payments;
 using Nop.Services.Shipping;
 using Nop.Services.Tax;
+using Nop.Web.Components;
 using Nop.Web.Factories;
 using Nop.Web.Framework.Controllers;
 using Nop.Web.Framework.Mvc.Filters;
@@ -1064,6 +1065,64 @@ public partial class CheckoutController : BasePublicController
         await _genericAttributeService.SaveAttributeAsync(customer, NopCustomerDefaults.SelectedShippingOptionAttribute, shippingOption, store.Id);
 
         return RedirectToRoute(NopRouteNames.Standard.CHECKOUT_PAYMENT_METHOD);
+    }
+
+    [HttpPost]
+    public virtual async Task<IActionResult> UpdateShippingMethodOrderTotals(string shippingoption)
+    {
+        if (_orderSettings.CheckoutDisabled || string.IsNullOrEmpty(shippingoption))
+            return Json(new { success = false });
+
+        var customer = await _workContext.GetCurrentCustomerAsync();
+        var store = await _storeContext.GetCurrentStoreAsync();
+        var cart = await _shoppingCartService.GetShoppingCartAsync(customer, ShoppingCartType.ShoppingCart, store.Id);
+
+        if (!cart.Any())
+            return Json(new { success = false });
+
+        if (await _customerService.IsGuestAsync(customer) && !_orderSettings.AnonymousCheckoutAllowed)
+            return Json(new { success = false });
+
+        if (!await _shoppingCartService.ShoppingCartRequiresShippingAsync(cart))
+            return Json(new { success = false });
+
+        var splittedOption = shippingoption.Split(_separator, StringSplitOptions.RemoveEmptyEntries);
+        if (splittedOption.Length != 2)
+            return Json(new { success = false });
+
+        var selectedName = splittedOption[0];
+        var shippingRateComputationMethodSystemName = splittedOption[1];
+
+        var shippingOptions = await _genericAttributeService.GetAttributeAsync<List<ShippingOption>>(customer,
+            NopCustomerDefaults.OfferedShippingOptionsAttribute, store.Id);
+        if (shippingOptions == null || !shippingOptions.Any())
+        {
+            shippingOptions = (await _shippingService.GetShippingOptionsAsync(cart,
+                await _customerService.GetCustomerShippingAddressAsync(customer),
+                customer, shippingRateComputationMethodSystemName, store.Id)).ShippingOptions.ToList();
+        }
+        else
+        {
+            shippingOptions = shippingOptions
+                .Where(so => so.ShippingRateComputationMethodSystemName.Equals(shippingRateComputationMethodSystemName, StringComparison.InvariantCultureIgnoreCase))
+                .ToList();
+        }
+
+        var shippingOption = shippingOptions
+            .Find(so => !string.IsNullOrEmpty(so.Name) && so.Name.Equals(selectedName, StringComparison.InvariantCultureIgnoreCase));
+        if (shippingOption == null)
+            return Json(new { success = false });
+
+        await _genericAttributeService.SaveAttributeAsync<PickupPoint>(customer, NopCustomerDefaults.SelectedPickupPointAttribute, null, store.Id);
+        await _genericAttributeService.SaveAttributeAsync(customer, NopCustomerDefaults.SelectedShippingOptionAttribute, shippingOption, store.Id);
+
+        var orderTotalsSectionHtml = await RenderViewComponentToStringAsync(typeof(OrderTotalsViewComponent), new { isEditable = false });
+
+        return Json(new
+        {
+            success = true,
+            ordertotalssectionhtml = orderTotalsSectionHtml
+        });
     }
 
     public virtual async Task<IActionResult> PaymentMethod()
