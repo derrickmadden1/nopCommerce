@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using AwesomeAssertions;
 using Nop.Core;
 using Nop.Core.Domain.Common;
