@@ -21,12 +21,12 @@
             heroTopicHtml = writer.ToString();
         }
     }
-    var showChristmasDeliveryBanner = DateTime.UtcNow < new DateTime(2026, 12, 25, 0, 0, 0, DateTimeKind.Utc);
+    var showChristmasDeliveryBanner = DateTime.UtcNow < new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc);
 }
 
 @if (showChristmasDeliveryBanner)
 {
-    <!-- CHRISTMAS DELIVERY ADVICE BANNER (auto-hides on 25 December 2026 UTC/GMT) -->
+    <!-- CHRISTMAS DELIVERY ADVICE BANNER (auto-hides on 11 December 2026 UTC/GMT) -->
     <section class="christmas-delivery-banner" aria-label="Christmas delivery advice">
         <div class="christmas-delivery-banner-inner">
             <img src="/Themes/TheSolidInspired/Content/images/christmas-delivery-banner.webp"
