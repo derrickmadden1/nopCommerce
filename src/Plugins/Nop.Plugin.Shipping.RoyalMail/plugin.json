@@ -2,7 +2,7 @@
   "Group": "Shipping rate computation",
   "FriendlyName": "Royal Mail Shipping & Tracking",
   "SystemName": "Shipping.RoyalMail",
-  "Version": "1.10",
+  "Version": "1.20",
   "SupportedVersions": [
     "5.00",
     "5.10"
@@ -10,5 +10,5 @@
   "Author": "Rose Cottage Phone",
   "DisplayOrder": 1,
   "FileName": "Nop.Plugin.Shipping.RoyalMail.dll",
-  "Description": "Offers direct web tracking links to Royal Mail's public tracking portal for orders and shipments without requiring Royal Mail Tracking API access."
+  "Description": "Offers direct Royal Mail web tracking links with optional Ship24 automated tracking, free-tier quota fallback, and automatic delivery status & customer email updates."
 }
