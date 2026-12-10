@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc.Rendering;
+using Microsoft.AspNetCore.Mvc.Rendering;
 using Nop.Web.Areas.Admin.Models.Common;
 using Nop.Web.Framework.Models;
 using Nop.Web.Framework.Mvc.ModelBinding;
@@ -15,6 +15,8 @@ public partial record ShippingSettingsModel : BaseNopModel, ISettingsModel
     public ShippingSettingsModel()
     {
         ShippingOriginAddress = new AddressModel();
+        FreeShippingOverXShippingMethodIds = new List<int>();
+        AvailableShippingMethods = new List<SelectListItem>();
     }
 
     #endregion
@@ -62,6 +64,11 @@ public partial record ShippingSettingsModel : BaseNopModel, ISettingsModel
     [NopResourceDisplayName("Admin.Configuration.Settings.Shipping.FreeShippingOverXIncludingTax")]
     public bool FreeShippingOverXIncludingTax { get; set; }
     public bool FreeShippingOverXIncludingTax_OverrideForStore { get; set; }
+
+    [NopResourceDisplayName("Admin.Configuration.Settings.Shipping.FreeShippingOverXShippingMethodIds")]
+    public IList<int> FreeShippingOverXShippingMethodIds { get; set; }
+    public bool FreeShippingOverXShippingMethodIds_OverrideForStore { get; set; }
+    public IList<SelectListItem> AvailableShippingMethods { get; set; }
 
     [NopResourceDisplayName("Admin.Configuration.Settings.Shipping.EstimateShippingCartPageEnabled")]
     public bool EstimateShippingCartPageEnabled { get; set; }

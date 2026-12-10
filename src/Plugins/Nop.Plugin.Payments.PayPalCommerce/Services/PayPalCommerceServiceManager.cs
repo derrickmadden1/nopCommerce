@@ -748,7 +748,7 @@ public class PayPalCommerceServiceManager
         async Task<ShippingOption> convertOptionAsync(NopShippingOption option)
         {
             var (adjustedShippingRate, _) = await _orderTotalCalculationService
-                .AdjustShippingRateAsync(option.Rate, details.Cart, option.IsPickupInStore);
+                .AdjustShippingRateAsync(option.Rate, details.Cart, option);
             //var (rate, _) = await _taxService.GetShippingPriceAsync(adjustedShippingRate, details.Customer);
             //PayPal currently handles taxable shipping incorrectly, so we display shipping rates without tax, but it'll be included to tax total
             var rate = adjustedShippingRate;

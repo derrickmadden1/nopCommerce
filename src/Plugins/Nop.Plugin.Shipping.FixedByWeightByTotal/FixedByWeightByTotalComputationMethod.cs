@@ -1,4 +1,4 @@
-﻿using Nop.Core;
+using Nop.Core;
 using Nop.Core.Domain.Shipping;
 using Nop.Plugin.Shipping.FixedByWeightByTotal.Domain;
 using Nop.Plugin.Shipping.FixedByWeightByTotal.Services;
@@ -185,6 +185,7 @@ public class FixedByWeightByTotalComputationMethod : BasePlugin, IShippingRateCo
 
                 response.ShippingOptions.Add(new ShippingOption
                 {
+                    ShippingMethodId = shippingMethod.Id,
                     Name = await _localizationService.GetLocalizedAsync(shippingMethod, x => x.Name),
                     Description = await _localizationService.GetLocalizedAsync(shippingMethod, x => x.Description),
                     Rate = rate,
@@ -198,6 +199,7 @@ public class FixedByWeightByTotalComputationMethod : BasePlugin, IShippingRateCo
             var restrictByCountryId = getShippingOptionRequest.ShippingAddress?.CountryId;
             response.ShippingOptions = await (await _shippingMethodsService.GetAllShippingMethodsAsync(restrictByCountryId)).SelectAwait(async shippingMethod => new ShippingOption
             {
+                ShippingMethodId = shippingMethod.Id,
                 Name = await _localizationService.GetLocalizedAsync(shippingMethod, x => x.Name),
                 Description = await _localizationService.GetLocalizedAsync(shippingMethod, x => x.Description),
                 Rate = await GetRateAsync(shippingMethod.Id),

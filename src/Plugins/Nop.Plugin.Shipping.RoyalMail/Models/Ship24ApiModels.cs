@@ -284,3 +284,11 @@ public record Ship24SyncSummary(
     int PolledTrackers,
     int MarkedDelivered,
     bool StoppedEarlyDueToLimit);
+
+/// <summary>
+/// Outcome of attempting to register a shipment with Ship24
+/// </summary>
+public record Ship24RegistrationResult(
+    bool Registered,
+    string Status,
+    string Message);

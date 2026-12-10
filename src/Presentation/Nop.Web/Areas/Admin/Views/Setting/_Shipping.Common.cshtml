@@ -106,6 +106,25 @@
                     <span asp-validation-for="FreeShippingOverXIncludingTax"></span>
                 </div>
             </div>
+            @if (Model.AvailableShippingMethods.Any())
+            {
+                <div class="form-group row">
+                    <div class="col-md-3">
+                        <nop-override-store-checkbox asp-for="FreeShippingOverXShippingMethodIds_OverrideForStore" asp-input="FreeShippingOverXShippingMethodIds" asp-store-scope="@Model.ActiveStoreScopeConfiguration" />
+                        <nop-label asp-for="FreeShippingOverXShippingMethodIds" />
+                    </div>
+                    <div class="col-md-9">
+                        <nop-select asp-for="FreeShippingOverXShippingMethodIds" asp-items="Model.AvailableShippingMethods" asp-multiple="true" />
+                        <script>
+                            $(function() {
+                                $('#@Html.IdFor(model => model.FreeShippingOverXShippingMethodIds)').select2({
+                                    closeOnSelect: false
+                                });
+                            });
+                        </script>
+                    </div>
+                </div>
+            }
         </nop-nested-setting>
         <div class="form-group row advanced-setting">
             <div class="col-md-3">

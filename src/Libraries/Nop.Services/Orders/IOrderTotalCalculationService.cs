@@ -1,6 +1,7 @@
-﻿using Nop.Core.Domain.Customers;
+using Nop.Core.Domain.Customers;
 using Nop.Core.Domain.Discounts;
 using Nop.Core.Domain.Orders;
+using Nop.Core.Domain.Shipping;
 
 namespace Nop.Services.Orders;
 
@@ -45,6 +46,19 @@ public partial interface IOrderTotalCalculationService
         IList<ShoppingCartItem> cart, bool applyToPickupInStore = false);
 
     /// <summary>
+    /// Adjust shipping rate (free shipping, additional charges, discounts)
+    /// </summary>
+    /// <param name="shippingRate">Shipping rate to adjust</param>
+    /// <param name="cart">Cart</param>
+    /// <param name="shippingOption">Shipping option</param>
+    /// <returns>
+    /// A task that represents the asynchronous operation
+    /// The task result contains the adjusted shipping rate. Applied discounts
+    /// </returns>
+    Task<(decimal adjustedShippingRate, List<Discount> appliedDiscounts)> AdjustShippingRateAsync(decimal shippingRate,
+        IList<ShoppingCartItem> cart, ShippingOption shippingOption);
+
+    /// <summary>
     /// Gets a value indicating whether shipping is free
     /// </summary>
     /// <param name="cart">Cart</param>
@@ -54,6 +68,18 @@ public partial interface IOrderTotalCalculationService
     /// The task result contains a value indicating whether shipping is free
     /// </returns>
     Task<bool> IsFreeShippingAsync(IList<ShoppingCartItem> cart, decimal? subTotal = null);
+
+    /// <summary>
+    /// Gets a value indicating whether shipping is free for a specific shipping option
+    /// </summary>
+    /// <param name="cart">Cart</param>
+    /// <param name="subTotal">Subtotal amount; pass null to calculate subtotal</param>
+    /// <param name="shippingOption">Shipping option</param>
+    /// <returns>
+    /// A task that represents the asynchronous operation
+    /// The task result contains a value indicating whether shipping is free
+    /// </returns>
+    Task<bool> IsFreeShippingAsync(IList<ShoppingCartItem> cart, decimal? subTotal, ShippingOption shippingOption);
 
     /// <summary>
     /// Gets shopping cart shipping total

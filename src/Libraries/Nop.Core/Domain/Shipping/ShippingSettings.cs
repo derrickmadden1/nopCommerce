@@ -1,4 +1,4 @@
-﻿using Nop.Core.Configuration;
+using Nop.Core.Configuration;
 
 namespace Nop.Core.Domain.Shipping;
 
@@ -11,6 +11,7 @@ public partial class ShippingSettings : ISettings
     {
         ActiveShippingRateComputationMethodSystemNames = new List<string>();
         ActivePickupPointProviderSystemNames = new List<string>();
+        FreeShippingOverXShippingMethodIds = new List<int>();
     }
 
     /// <summary>
@@ -74,6 +75,11 @@ public partial class ShippingSettings : ISettings
     /// should be evaluated over 'X' value including tax or not
     /// </summary>
     public bool FreeShippingOverXIncludingTax { get; set; }
+
+    /// <summary>
+    /// Gets or sets identifiers of shipping methods eligible for 'Free shipping over X' (empty means all shipping methods)
+    /// </summary>
+    public List<int> FreeShippingOverXShippingMethodIds { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether 'Estimate shipping' is enabled on the shopping cart page

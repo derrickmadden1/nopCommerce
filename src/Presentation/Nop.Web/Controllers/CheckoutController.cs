@@ -20,6 +20,7 @@ using Nop.Services.Orders;
 using Nop.Services.Payments;
 using Nop.Services.Shipping;
 using Nop.Services.Tax;
+using Nop.Web.Components;
 using Nop.Web.Factories;
 using Nop.Web.Framework.Controllers;
 using Nop.Web.Framework.Mvc.Filters;
@@ -215,6 +216,22 @@ public partial class CheckoutController : BasePublicController
     }
 
     /// <summary>
+    /// Resets any previously selected pickup point while preserving a stored non-pickup shipping option
+    /// </summary>
+    /// <param name="customer">Customer</param>
+    /// <param name="storeId">Store identifier</param>
+    /// <returns>A task that represents the asynchronous operation</returns>
+    protected virtual async Task ResetPickupShippingOptionAsync(Customer customer, int storeId)
+    {
+        var selectedShippingOption = await _genericAttributeService.GetAttributeAsync<ShippingOption>(
+            customer, NopCustomerDefaults.SelectedShippingOptionAttribute, storeId);
+        if (selectedShippingOption?.IsPickupInStore == true)
+            await _genericAttributeService.SaveAttributeAsync<ShippingOption>(customer, NopCustomerDefaults.SelectedShippingOptionAttribute, null, storeId);
+
+        await _genericAttributeService.SaveAttributeAsync<PickupPoint>(customer, NopCustomerDefaults.SelectedPickupPointAttribute, null, storeId);
+    }
+
+    /// <summary>
     /// Parse the desired delivery date selected by the customer for a specific shipping method
     /// </summary>    
     /// <param name="shippingOption">The shipping option selected by the customer</param>
@@ -376,8 +393,11 @@ public partial class CheckoutController : BasePublicController
         if (!nonButtonPaymentMethods.Any() && buttonPaymentMethods.Any())
             return RedirectToRoute(NopRouteNames.General.CART);
 
-        //reset checkout data
-        await _shoppingCartService.ResetCheckoutDataAsync(customer, store.Id);
+        //reset checkout data (preserve stored non-pickup shipping option)
+        await _shoppingCartService.ResetCheckoutDataAsync(customer, store.Id, clearShippingMethod: false);
+        await _genericAttributeService.SaveAttributeAsync<ShippingOption>(customer, NopCustomerDefaults.OfferedShippingOptionsAttribute, null, store.Id);
+        await _genericAttributeService.SaveAttributeAsync<DateTime?>(customer, NopCustomerDefaults.DesiredDeliveryDate, null, store.Id);
+        await ResetPickupShippingOptionAsync(customer, store.Id);
 
         //validation (cart)
         var checkoutAttributesXml = await _genericAttributeService.GetAttributeAsync<string>(customer,
@@ -667,8 +687,7 @@ public partial class CheckoutController : BasePublicController
             customer.ShippingAddressId = customer.BillingAddressId;
             await _customerService.UpdateCustomerAsync(customer);
             //reset selected shipping method (in case if "pick up in store" was selected)
-            await _genericAttributeService.SaveAttributeAsync<ShippingOption>(customer, NopCustomerDefaults.SelectedShippingOptionAttribute, null, store.Id);
-            await _genericAttributeService.SaveAttributeAsync<PickupPoint>(customer, NopCustomerDefaults.SelectedPickupPointAttribute, null, store.Id);
+            await ResetPickupShippingOptionAsync(customer, store.Id);
             //limitation - "Ship to the same address" doesn't properly work in "pick up in store only" case (when no shipping plugins are available) 
             return RedirectToRoute(NopRouteNames.Standard.CHECKOUT_SHIPPING_METHOD);
         }
@@ -751,8 +770,7 @@ public partial class CheckoutController : BasePublicController
                 await _customerService.UpdateCustomerAsync(customer);
 
                 //reset selected shipping method (in case if "pick up in store" was selected)
-                await _genericAttributeService.SaveAttributeAsync<ShippingOption>(customer, NopCustomerDefaults.SelectedShippingOptionAttribute, null, store.Id);
-                await _genericAttributeService.SaveAttributeAsync<PickupPoint>(customer, NopCustomerDefaults.SelectedPickupPointAttribute, null, store.Id);
+                await ResetPickupShippingOptionAsync(customer, store.Id);
 
                 //limitation - "Ship to the same address" doesn't properly work in "pick up in store only" case (when no shipping plugins are available) 
                 return RedirectToRoute(NopRouteNames.Standard.CHECKOUT_SHIPPING_METHOD);
@@ -1047,6 +1065,64 @@ public partial class CheckoutController : BasePublicController
         await _genericAttributeService.SaveAttributeAsync(customer, NopCustomerDefaults.SelectedShippingOptionAttribute, shippingOption, store.Id);
 
         return RedirectToRoute(NopRouteNames.Standard.CHECKOUT_PAYMENT_METHOD);
+    }
+
+    [HttpPost]
+    public virtual async Task<IActionResult> UpdateShippingMethodOrderTotals(string shippingoption)
+    {
+        if (_orderSettings.CheckoutDisabled || string.IsNullOrEmpty(shippingoption))
+            return Json(new { success = false });
+
+        var customer = await _workContext.GetCurrentCustomerAsync();
+        var store = await _storeContext.GetCurrentStoreAsync();
+        var cart = await _shoppingCartService.GetShoppingCartAsync(customer, ShoppingCartType.ShoppingCart, store.Id);
+
+        if (!cart.Any())
+            return Json(new { success = false });
+
+        if (await _customerService.IsGuestAsync(customer) && !_orderSettings.AnonymousCheckoutAllowed)
+            return Json(new { success = false });
+
+        if (!await _shoppingCartService.ShoppingCartRequiresShippingAsync(cart))
+            return Json(new { success = false });
+
+        var splittedOption = shippingoption.Split(_separator, StringSplitOptions.RemoveEmptyEntries);
+        if (splittedOption.Length != 2)
+            return Json(new { success = false });
+
+        var selectedName = splittedOption[0];
+        var shippingRateComputationMethodSystemName = splittedOption[1];
+
+        var shippingOptions = await _genericAttributeService.GetAttributeAsync<List<ShippingOption>>(customer,
+            NopCustomerDefaults.OfferedShippingOptionsAttribute, store.Id);
+        if (shippingOptions == null || !shippingOptions.Any())
+        {
+            shippingOptions = (await _shippingService.GetShippingOptionsAsync(cart,
+                await _customerService.GetCustomerShippingAddressAsync(customer),
+                customer, shippingRateComputationMethodSystemName, store.Id)).ShippingOptions.ToList();
+        }
+        else
+        {
+            shippingOptions = shippingOptions
+                .Where(so => so.ShippingRateComputationMethodSystemName.Equals(shippingRateComputationMethodSystemName, StringComparison.InvariantCultureIgnoreCase))
+                .ToList();
+        }
+
+        var shippingOption = shippingOptions
+            .Find(so => !string.IsNullOrEmpty(so.Name) && so.Name.Equals(selectedName, StringComparison.InvariantCultureIgnoreCase));
+        if (shippingOption == null)
+            return Json(new { success = false });
+
+        await _genericAttributeService.SaveAttributeAsync<PickupPoint>(customer, NopCustomerDefaults.SelectedPickupPointAttribute, null, store.Id);
+        await _genericAttributeService.SaveAttributeAsync(customer, NopCustomerDefaults.SelectedShippingOptionAttribute, shippingOption, store.Id);
+
+        var orderTotalsSectionHtml = await RenderViewComponentToStringAsync(typeof(OrderTotalsViewComponent), new { isEditable = false });
+
+        return Json(new
+        {
+            success = true,
+            ordertotalssectionhtml = orderTotalsSectionHtml
+        });
     }
 
     public virtual async Task<IActionResult> PaymentMethod()
@@ -1639,8 +1715,7 @@ public partial class CheckoutController : BasePublicController
                     customer.ShippingAddressId = address.Id;
                     await _customerService.UpdateCustomerAsync(customer);
                     //reset selected shipping method (in case if "pick up in store" was selected)
-                    await _genericAttributeService.SaveAttributeAsync<ShippingOption>(customer, NopCustomerDefaults.SelectedShippingOptionAttribute, null, store.Id);
-                    await _genericAttributeService.SaveAttributeAsync<PickupPoint>(customer, NopCustomerDefaults.SelectedPickupPointAttribute, null, store.Id);
+                    await ResetPickupShippingOptionAsync(customer, store.Id);
                     //limitation - "Ship to the same address" doesn't properly work in "pick up in store only" case (when no shipping plugins are available) 
                     return await OpcLoadStepAfterShippingAddress(cart);
                 }

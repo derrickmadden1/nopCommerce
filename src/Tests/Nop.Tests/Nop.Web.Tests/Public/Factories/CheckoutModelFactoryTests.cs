@@ -1,4 +1,5 @@
-﻿using AwesomeAssertions;
+using System.ComponentModel;
+using AwesomeAssertions;
 using Nop.Core;
 using Nop.Core.Domain.Common;
 using Nop.Core.Domain.Customers;
@@ -145,6 +146,37 @@ public class CheckoutModelFactoryTests : ServiceTest
         model.Warnings.Any().Should().BeFalse();
         model.ShippingMethods.Any().Should().BeTrue();
         model.ShippingMethods.Count.Should().Be(2);
+    }
+
+    [Test]
+    public async Task PrepareShippingMethodModelShouldSelectStoredShippingOption()
+    {
+        TypeDescriptor.AddAttributes(typeof(ShippingOption), new TypeConverterAttribute(typeof(ShippingOptionTypeConverter)));
+        TypeDescriptor.AddAttributes(typeof(List<ShippingOption>), new TypeConverterAttribute(typeof(ShippingOptionListTypeConverter)));
+        TypeDescriptor.AddAttributes(typeof(IList<ShippingOption>), new TypeConverterAttribute(typeof(ShippingOptionListTypeConverter)));
+
+        var genericAttributeService = GetService<IGenericAttributeService>();
+        var store = await GetService<IStoreContext>().GetCurrentStoreAsync();
+        var address = await _addressService.GetAddressByIdAsync(1);
+
+        var initialModel = await _checkoutModelFactory.PrepareShippingMethodModelAsync(_cart, address);
+        initialModel.ShippingMethods.Count.Should().BeGreaterThanOrEqualTo(2);
+        var secondOption = initialModel.ShippingMethods[1].ShippingOption;
+
+        await genericAttributeService.SaveAttributeAsync(_customer,
+            NopCustomerDefaults.SelectedShippingOptionAttribute, secondOption, store.Id);
+
+        try
+        {
+            var model = await _checkoutModelFactory.PrepareShippingMethodModelAsync(_cart, address);
+            model.ShippingMethods[0].Selected.Should().BeFalse();
+            model.ShippingMethods[1].Selected.Should().BeTrue();
+        }
+        finally
+        {
+            await genericAttributeService.SaveAttributeAsync<ShippingOption>(_customer,
+                NopCustomerDefaults.SelectedShippingOptionAttribute, null, store.Id);
+        }
     }
 
     [Test]

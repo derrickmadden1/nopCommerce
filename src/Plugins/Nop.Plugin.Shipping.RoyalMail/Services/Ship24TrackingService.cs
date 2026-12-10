@@ -96,25 +96,42 @@ public class Ship24TrackingService : IShip24TrackingService
         return trackingNumber.Replace(" ", string.Empty).Trim().ToUpperInvariant();
     }
 
-    public async Task RegisterShipmentAsync(Shipment shipment, CancellationToken cancellationToken = default)
+    public async Task<Ship24RegistrationResult> RegisterShipmentAsync(Shipment shipment, CancellationToken cancellationToken = default)
     {
-        if (!_royalMailSettings.Ship24Enabled || string.IsNullOrWhiteSpace(_royalMailSettings.Ship24ApiKey))
-            return;
+        if (!_royalMailSettings.Ship24Enabled)
+            return new Ship24RegistrationResult(false, "Skipped", "Ship24 tracking is disabled in plugin settings.");
+
+        if (string.IsNullOrWhiteSpace(_royalMailSettings.Ship24ApiKey))
+            return new Ship24RegistrationResult(false, "Skipped", "Ship24 API key is not configured.");
 
         if (shipment == null || shipment.Id <= 0)
-            return;
+            return new Ship24RegistrationResult(false, "Skipped", "Shipment could not be found.");
 
         // Only register shipments that have actually been dispatched and are not already delivered
-        if (!shipment.ShippedDateUtc.HasValue || shipment.DeliveryDateUtc.HasValue)
-            return;
+        if (!shipment.ShippedDateUtc.HasValue)
+        {
+            await _logger.InformationAsync(
+                $"Royal Mail Ship24: Skipped registering shipment #{shipment.Id} because it has not been marked as Shipped yet.");
+            return new Ship24RegistrationResult(false, "Skipped", $"Shipment #{shipment.Id} is not marked as Shipped yet. Mark it as Shipped first.");
+        }
+
+        if (shipment.DeliveryDateUtc.HasValue)
+        {
+            await _logger.InformationAsync(
+                $"Royal Mail Ship24: Skipped registering shipment #{shipment.Id} because it is already marked as Delivered.");
+            return new Ship24RegistrationResult(false, "Skipped", $"Shipment #{shipment.Id} is already marked as Delivered.");
+        }
 
         var trackingNumber = NormalizeTrackingNumber(shipment.TrackingNumber);
         if (string.IsNullOrEmpty(trackingNumber))
-            return;
+            return new Ship24RegistrationResult(false, "Skipped", $"Shipment #{shipment.Id} does not have a tracking number.");
 
         var order = await _orderService.GetOrderByIdAsync(shipment.OrderId);
-        if (order == null || order.Deleted || order.PickupInStore)
-            return;
+        if (order == null || order.Deleted)
+            return new Ship24RegistrationResult(false, "Skipped", $"Order #{shipment.OrderId} could not be loaded.");
+
+        if (order.PickupInStore)
+            return new Ship24RegistrationResult(false, "Skipped", $"Order #{order.CustomOrderNumber} is a Pickup in Store order.");
 
         var allRecords = await _trackingRepository.GetAllAsync(query => query, getCacheKey: null);
         var now = _utcNowProvider();
@@ -131,14 +148,14 @@ public class Ship24TrackingService : IShip24TrackingService
                 or RoyalMailDefaults.TrackingStatus.Delivered
                 or RoyalMailDefaults.TrackingStatus.Expired)
             {
-                return;
+                return new Ship24RegistrationResult(false, existingRecord.Status, $"Shipment #{shipment.Id} ({trackingNumber}) is already tracked ({existingRecord.Status}).");
             }
 
             // Do not re-attempt a quota-exceeded shipment during the same calendar month
             if (existingRecord.Status == RoyalMailDefaults.TrackingStatus.QuotaExceeded &&
                 FormatYearMonth(existingRecord.UpdatedOnUtc) == currentMonth)
             {
-                return;
+                return new Ship24RegistrationResult(false, RoyalMailDefaults.TrackingStatus.QuotaExceeded, $"Shipment #{shipment.Id} ({trackingNumber}) already fell back to Royal Mail web link due to monthly quota.");
             }
         }
 
@@ -165,7 +182,7 @@ public class Ship24TrackingService : IShip24TrackingService
             reused.UpdatedOnUtc = now;
 
             await UpsertRecordAsync(reused);
-            return;
+            return new Ship24RegistrationResult(true, RoyalMailDefaults.TrackingStatus.Registered, $"Reused existing Ship24 tracker ({reused.Ship24TrackerId}) for shipment #{shipment.Id}.");
         }
 
         // Proactive monthly quota check (protects the 10 shipments/month free plan)
@@ -178,7 +195,7 @@ public class Ship24TrackingService : IShip24TrackingService
         {
             var reason = $"Monthly Ship24 quota ({usedThisMonth}/{monthlyLimit}) reached for {currentMonth}. Falling back to Royal Mail web tracking link.";
             await RecordQuotaFallbackAsync(existingRecord, shipment, trackingNumber, now, reason);
-            return;
+            return new Ship24RegistrationResult(false, RoyalMailDefaults.TrackingStatus.QuotaExceeded, reason);
         }
 
         // Build Ship24 tracker registration request (always Royal Mail -> gb-post from GB)
@@ -244,7 +261,7 @@ public class Ship24TrackingService : IShip24TrackingService
 
             await _logger.InformationAsync(
                 $"Royal Mail Ship24: Registered shipment #{shipment.Id} (Order #{order.CustomOrderNumber}, tracking {trackingNumber}) with Ship24 trackerId {record.Ship24TrackerId}.");
-            return;
+            return new Ship24RegistrationResult(true, RoyalMailDefaults.TrackingStatus.Registered, $"Registered shipment #{shipment.Id} ({trackingNumber}) with Ship24.");
         }
 
         // Reactive quota exceeded fallback (e.g. HTTP 402 quota_limit_reached or billing cycle mismatch)
@@ -252,7 +269,7 @@ public class Ship24TrackingService : IShip24TrackingService
         {
             var reason = $"Ship24 API quota reached ({apiResult.ErrorMessage}). Falling back to Royal Mail web tracking link.";
             await RecordQuotaFallbackAsync(existingRecord, shipment, trackingNumber, now, reason);
-            return;
+            return new Ship24RegistrationResult(false, RoyalMailDefaults.TrackingStatus.QuotaExceeded, reason);
         }
 
         // If tracker already exists in Ship24, attempt to look up its trackerId and sync results
@@ -280,7 +297,7 @@ public class Ship24TrackingService : IShip24TrackingService
 
                 await UpsertRecordAsync(record);
                 await ApplyTrackingUpdateAsync(record, lookupResult.Data, isFromWebhook: false);
-                return;
+                return new Ship24RegistrationResult(true, record.Status, $"Linked existing Ship24 tracker ({record.Ship24TrackerId}) for shipment #{shipment.Id}.");
             }
         }
 
@@ -301,6 +318,7 @@ public class Ship24TrackingService : IShip24TrackingService
 
         await _logger.WarningAsync(
             $"Royal Mail Ship24: Failed to register shipment #{shipment.Id} ({trackingNumber}): {failedRecord.LastError}. Royal Mail web tracking link remains active.");
+        return new Ship24RegistrationResult(false, RoyalMailDefaults.TrackingStatus.Failed, $"Failed to register shipment #{shipment.Id}: {failedRecord.LastError}");
     }
 
     public async Task<Ship24WebhookOutcome> ProcessWebhookPayloadAsync(

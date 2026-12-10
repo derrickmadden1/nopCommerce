@@ -73,6 +73,7 @@ public partial class ShoppingCartModelFactory : IShoppingCartModelFactory
     protected readonly IPriceFormatter _priceFormatter;
     protected readonly IProductAttributeFormatter _productAttributeFormatter;
     protected readonly IProductService _productService;
+    protected readonly IShippingMethodsService _shippingMethodsService;
     protected readonly IShippingService _shippingService;
     protected readonly IShoppingCartService _shoppingCartService;
     protected readonly IShortTermCacheManager _shortTermCacheManager;
@@ -129,6 +130,7 @@ public partial class ShoppingCartModelFactory : IShoppingCartModelFactory
         IPriceFormatter priceFormatter,
         IProductAttributeFormatter productAttributeFormatter,
         IProductService productService,
+        IShippingMethodsService shippingMethodsService,
         IShippingService shippingService,
         IShoppingCartService shoppingCartService,
         IShortTermCacheManager shortTermCacheManager,
@@ -180,6 +182,7 @@ public partial class ShoppingCartModelFactory : IShoppingCartModelFactory
         _priceFormatter = priceFormatter;
         _productAttributeFormatter = productAttributeFormatter;
         _productService = productService;
+        _shippingMethodsService = shippingMethodsService;
         _shippingService = shippingService;
         _shoppingCartService = shoppingCartService;
         _shortTermCacheManager = shortTermCacheManager;
@@ -1282,6 +1285,7 @@ public partial class ShoppingCartModelFactory : IShoppingCartModelFactory
             model.RequiresShipping = await _shoppingCartService.ShoppingCartRequiresShippingAsync(cart);
             var customer = await _workContext.GetCurrentCustomerAsync();
             var store = await _storeContext.GetCurrentStoreAsync();
+            ShippingOption selectedShippingOption = null;
             if (model.RequiresShipping)
             {
                 var shoppingCartShippingBase = await _orderTotalCalculationService.GetShoppingCartShippingTotalAsync(cart);
@@ -1291,12 +1295,12 @@ public partial class ShoppingCartModelFactory : IShoppingCartModelFactory
                     model.Shipping = await _priceFormatter.FormatShippingPriceAsync(shoppingCartShipping, true);
 
                     //selected shipping method
-                    var shippingOption = await _genericAttributeService.GetAttributeAsync<ShippingOption>(customer,
+                    selectedShippingOption = await _genericAttributeService.GetAttributeAsync<ShippingOption>(customer,
                         NopCustomerDefaults.SelectedShippingOptionAttribute, store.Id);
-                    if (shippingOption != null)
+                    if (selectedShippingOption != null)
                     {
-                        model.SelectedShippingMethod = shippingOption.Name;
-                        model.IsPickupInStore = shippingOption.IsPickupInStore;
+                        model.SelectedShippingMethod = selectedShippingOption.Name;
+                        model.IsPickupInStore = selectedShippingOption.IsPickupInStore;
                     }
 
                     if (!model.IsPickupInStore)
@@ -1311,6 +1315,41 @@ public partial class ShoppingCartModelFactory : IShoppingCartModelFactory
             else
             {
                 model.HideShippingTotal = _shippingSettings.HideShippingTotal;
+            }
+
+            //free shipping over X info (for storefront spend-more messaging)
+            model.FreeShippingOverXEnabled = model.RequiresShipping && _shippingSettings.FreeShippingOverXEnabled;
+            if (model.FreeShippingOverXEnabled)
+            {
+                model.FreeShippingOverXValue = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(_shippingSettings.FreeShippingOverXValue, currentCurrency);
+                if (_shippingSettings.FreeShippingOverXShippingMethodIds?.Any() == true)
+                {
+                    var eligibleMethods = (await _shippingMethodsService.GetAllShippingMethodsAsync())
+                        .Where(sm => _shippingSettings.FreeShippingOverXShippingMethodIds.Contains(sm.Id))
+                        .ToList();
+
+                    foreach (var eligibleMethod in eligibleMethods)
+                        model.FreeShippingOverXMethodNames.Add(await _localizationService.GetLocalizedAsync(eligibleMethod, x => x.Name));
+
+                    if (selectedShippingOption == null)
+                    {
+                        model.IsSelectedShippingEligibleForFreeShipping = true;
+                    }
+                    else if (!selectedShippingOption.IsPickupInStore)
+                    {
+                        if (selectedShippingOption.ShippingMethodId.HasValue)
+                            model.IsSelectedShippingEligibleForFreeShipping = _shippingSettings.FreeShippingOverXShippingMethodIds.Contains(selectedShippingOption.ShippingMethodId.Value);
+                        else
+                            model.IsSelectedShippingEligibleForFreeShipping = eligibleMethods.Any(sm =>
+                                string.Equals(sm.Name, selectedShippingOption.Name, StringComparison.InvariantCultureIgnoreCase)) ||
+                                model.FreeShippingOverXMethodNames.Any(name =>
+                                    string.Equals(name, selectedShippingOption.Name, StringComparison.InvariantCultureIgnoreCase));
+                    }
+                }
+                else
+                {
+                    model.IsSelectedShippingEligibleForFreeShipping = true;
+                }
             }
 
             //payment method fee
@@ -1525,7 +1564,7 @@ public partial class ShoppingCartModelFactory : IShoppingCartModelFactory
             {
                 foreach (var option in rawShippingOptions)
                 {
-                    var (shippingRate, _) = await _orderTotalCalculationService.AdjustShippingRateAsync(option.Rate, cart, option.IsPickupInStore);
+                    var (shippingRate, _) = await _orderTotalCalculationService.AdjustShippingRateAsync(option.Rate, cart, option);
                     (shippingRate, _) = await _taxService.GetShippingPriceAsync(shippingRate, customer);
                     shippingRate = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(shippingRate, await _workContext.GetWorkingCurrencyAsync());
                     var shippingRateString = await _priceFormatter.FormatShippingPriceAsync(shippingRate, true);

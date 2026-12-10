@@ -1,5 +1,10 @@
 @model OrderTotalsModel
-<div class="total-info" data-is-pickup-in-store="@Model.IsPickupInStore.ToString().ToLower()">
+<div class="total-info"
+     data-is-pickup-in-store="@Model.IsPickupInStore.ToString().ToLower()"
+     data-free-shipping-enabled="@Model.FreeShippingOverXEnabled.ToString().ToLower()"
+     data-free-shipping-value="@Model.FreeShippingOverXValue.ToString(System.Globalization.CultureInfo.InvariantCulture)"
+     data-free-shipping-methods="@string.Join(", ", Model.FreeShippingOverXMethodNames)"
+     data-selected-shipping-eligible="@Model.IsSelectedShippingEligibleForFreeShipping.ToString().ToLower()">
     <table class="cart-total">
         <tbody>
             <tr class="order-subtotal">
