@@ -5,6 +5,8 @@
 @using Nop.Web.Models.Common
 @inject Nop.Web.Factories.ICommonModelFactory commonModelFactory
 @inject Nop.Web.Factories.ICatalogModelFactory catalogModelFactory
+@inject Nop.Core.Domain.Shipping.ShippingSettings shippingSettings
+@inject Nop.Services.Shipping.IShippingMethodsService shippingMethodsService
 @{
     var currentController = Url.ActionContext.RouteData.Values["controller"]?.ToString() ?? "";
     var currentAction = Url.ActionContext.RouteData.Values["action"]?.ToString() ?? "";
@@ -37,6 +39,30 @@
     var headerLinksModel = await commonModelFactory.PrepareHeaderLinksModelAsync();
     var categoryNavModel = await catalogModelFactory.PrepareCategoryNavigationModelAsync(currentCategoryId, currentProductId);
     var rootCategories = categoryNavModel?.Categories ?? new List<CategorySimpleModel>();
+
+    string freeShippingAnnouncement = null;
+    if (shippingSettings.FreeShippingOverXEnabled && shippingSettings.FreeShippingOverXValue > decimal.Zero)
+    {
+        var displayThreshold = (Math.Round(shippingSettings.FreeShippingOverXValue * 100m) % 100 == 99)
+            ? shippingSettings.FreeShippingOverXValue + 0.01m
+            : shippingSettings.FreeShippingOverXValue;
+        var thresholdLabel = displayThreshold == Math.Truncate(displayThreshold)
+            ? $"£{displayThreshold:0}"
+            : $"£{displayThreshold:0.00}";
+
+        if (shippingSettings.FreeShippingOverXShippingMethodIds?.Any() == true)
+        {
+            var eligibleMethodNames = (await shippingMethodsService.GetAllShippingMethodsAsync())
+                .Where(sm => shippingSettings.FreeShippingOverXShippingMethodIds.Contains(sm.Id))
+                .Select(sm => sm.Name)
+                .ToList();
+
+            if (eligibleMethodNames.Any())
+                freeShippingAnnouncement = $"*** Free UK {string.Join(" / ", eligibleMethodNames)} Delivery On Orders Over {thresholdLabel} ***";
+        }
+
+        freeShippingAnnouncement ??= $"*** Free UK Shipping On All Orders Over {thresholdLabel} ***";
+    }
 
     string FindCategorySeNameById(IEnumerable<CategorySimpleModel> categories, int targetId)
     {
@@ -718,10 +744,13 @@
 @await Component.InvokeAsync(typeof(WidgetViewComponent), new { widgetZone = PublicWidgetZones.HeaderBefore })
 <header class="header-modern">
 
-    <!-- Top Announcement Bar (Turquoise) -->
-    <div class="announcement-bar">
-        <span>*** Free UK Shipping On All Orders Over £40 ***</span>
-    </div>
+    @if (!string.IsNullOrEmpty(freeShippingAnnouncement))
+    {
+        <!-- Top Announcement Bar (Turquoise) -->
+        <div class="announcement-bar">
+            <span>@freeShippingAnnouncement</span>
+        </div>
+    }
 
     <!-- Utility Bar (Dark) -->
     <div class="header-utility">

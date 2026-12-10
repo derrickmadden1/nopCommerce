@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Azure;
@@ -6,8 +7,13 @@ using Azure.Identity;
 using Azure.Security.KeyVault.Secrets;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Nop.Core;
+using Nop.Core.Domain.Shipping;
 using Nop.Plugin.Widgets.AiChatbot.Models;
 using Nop.Plugin.Widgets.MarketLocator.Services;
+using Nop.Services.Seo;
+using Nop.Services.Shipping;
+using Nop.Services.Topics;
 
 namespace Nop.Plugin.Widgets.AiChatbot.Services;
 
@@ -18,8 +24,18 @@ public class ChatService
     private readonly ProductSearchService _productSearchService;
     private readonly IMarketLocationService? _marketLocationService;
     private readonly Nop.Services.Configuration.ISettingService _settingService;
+    private readonly IShippingMethodsService? _shippingMethodsService;
+    private readonly ShippingSettings? _shippingSettings;
+    private readonly ITopicService? _topicService;
+    private readonly IStoreContext? _storeContext;
+    private readonly IUrlRecordService? _urlRecordService;
     private readonly ILogger<ChatService> _logger;
     private readonly Nop.Services.Logging.ILogger? _nopLogger;
+
+    private const string FixedRateSettingsKeyFormat = "ShippingRateComputationMethod.FixedByWeightByTotal.Rate.ShippingMethodId{0}";
+    private const string TransitDaysSettingsKeyFormat = "ShippingRateComputationMethod.FixedByWeightByTotal.TransitDays.ShippingMethodId{0}";
+    private static readonly Regex HtmlTagRegex = new("<[^>]+>", RegexOptions.Compiled);
+    private static readonly Regex WhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -73,6 +89,11 @@ public class ChatService
         _productSearchService = productSearchService;
         _settingService = settingService;
         _marketLocationService = serviceProvider.GetService<IMarketLocationService>();
+        _shippingMethodsService = serviceProvider.GetService<IShippingMethodsService>();
+        _shippingSettings = serviceProvider.GetService<ShippingSettings>();
+        _topicService = serviceProvider.GetService<ITopicService>();
+        _storeContext = serviceProvider.GetService<IStoreContext>();
+        _urlRecordService = serviceProvider.GetService<IUrlRecordService>();
         _nopLogger = serviceProvider.GetService<Nop.Services.Logging.ILogger>();
         _logger = logger;
     }
@@ -116,6 +137,7 @@ public class ChatService
             var customerContext = await SafeGetCustomerContextAsync();
             var relevantProductsList = await SafeSearchProductsAsync(request.Message, request.History);
             var marketsList = await SafeGetMarketsAsync();
+            var liveShippingContext = await SafeGetShippingContextAsync();
             var rewardAmount = await _settingService.GetSettingByKeyAsync<decimal>("reviewrewardsettings.rewardamount", 5.00m);
             var usePercentage = await _settingService.GetSettingByKeyAsync<bool>("reviewrewardsettings.usepercentage", false);
 
@@ -129,7 +151,7 @@ public class ChatService
 
             var rewardText = usePercentage ? $"{rewardAmount:0.##}%" : $"£{rewardAmount:F2}";
 
-            var systemPrompt = BuildSystemPrompt(customerContext, relevantProducts, marketsList, rewardText);
+            var systemPrompt = BuildSystemPrompt(customerContext, relevantProducts, marketsList, liveShippingContext, rewardText);
 
             // Build messages — system prompt + capped history + new message
             var messages = new List<ChatRequestMessage>
@@ -426,7 +448,100 @@ public class ChatService
         }
     }
 
-    private string BuildSystemPrompt(CustomerContext customer, string relevantProducts, IList<MarketLocationDto> markets, string rewardText)
+    private async Task<string> SafeGetShippingContextAsync()
+    {
+        try
+        {
+            var sb = new System.Text.StringBuilder();
+
+            if (_shippingMethodsService != null)
+            {
+                var methods = (await _shippingMethodsService.GetAllShippingMethodsAsync())
+                    .OrderBy(m => m.DisplayOrder)
+                    .ToList();
+
+                if (methods.Any())
+                {
+                    var freeOverXEnabled = _shippingSettings?.FreeShippingOverXEnabled ?? false;
+                    var rawThreshold = _shippingSettings?.FreeShippingOverXValue ?? decimal.Zero;
+                    var qualifyingTotal = (Math.Round(rawThreshold * 100m) % 100 == 99)
+                        ? rawThreshold + 0.01m
+                        : rawThreshold;
+                    var eligibleIds = _shippingSettings?.FreeShippingOverXShippingMethodIds ?? new List<int>();
+                    var restrictFreeToSpecificMethods = eligibleIds.Any();
+
+                    sb.AppendLine("\nCurrent Shipping Options & Free Delivery Rules (authoritative live store configuration):");
+                    foreach (var method in methods)
+                    {
+                        var rate = await _settingService.GetSettingByKeyAsync<decimal>(string.Format(FixedRateSettingsKeyFormat, method.Id));
+                        var transitDays = await _settingService.GetSettingByKeyAsync<int?>(string.Format(TransitDaysSettingsKeyFormat, method.Id));
+                        var isEligibleForFree = freeOverXEnabled && (!restrictFreeToSpecificMethods || eligibleIds.Contains(method.Id));
+
+                        var line = $"- {method.Name}: £{rate:F2}";
+                        if (transitDays.HasValue && transitDays.Value > 0)
+                            line += $" (approx. {transitDays.Value} working day{(transitDays.Value == 1 ? "" : "s")})";
+
+                        if (freeOverXEnabled)
+                        {
+                            line += isEligibleForFree
+                                ? $" — FREE on orders of £{qualifyingTotal:F2} or more"
+                                : $" — paid option, NOT eligible for free delivery even on orders of £{qualifyingTotal:F2} or more";
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(method.Description) &&
+                            !string.Equals(method.Description.Trim(), method.Name.Trim(), StringComparison.OrdinalIgnoreCase))
+                        {
+                            var cleanDesc = StripHtml(method.Description);
+                            if (!string.IsNullOrWhiteSpace(cleanDesc))
+                                line += $" — {cleanDesc}";
+                        }
+
+                        sb.AppendLine(line);
+                    }
+                }
+            }
+
+            if (_topicService != null)
+            {
+                var storeId = _storeContext != null ? (await _storeContext.GetCurrentStoreAsync()).Id : 0;
+                var shippingTopic = await _topicService.GetTopicBySystemNameAsync("ShippingInfo", storeId);
+                if (shippingTopic != null && shippingTopic.Published && !string.IsNullOrWhiteSpace(shippingTopic.Body))
+                {
+                    var plainBody = StripHtml(shippingTopic.Body);
+                    if (!string.IsNullOrWhiteSpace(plainBody))
+                    {
+                        if (plainBody.Length > 2000)
+                            plainBody = plainBody[..2000] + "...";
+
+                        var seName = _urlRecordService != null ? await _urlRecordService.GetSeNameAsync(shippingTopic) : "shippinginfo";
+                        var topicUrl = string.IsNullOrWhiteSpace(seName) ? "/shippinginfo" : $"/{seName.TrimStart('/')}";
+
+                        sb.AppendLine($"\nDelivery Information Page ({topicUrl}):");
+                        sb.AppendLine(plainBody);
+                    }
+                }
+            }
+
+            return sb.ToString();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to load live shipping context for chatbot");
+            return string.Empty;
+        }
+    }
+
+    private static string StripHtml(string html)
+    {
+        if (string.IsNullOrWhiteSpace(html))
+            return string.Empty;
+
+        var withoutTags = HtmlTagRegex.Replace(html, " ");
+        var decoded = WebUtility.HtmlDecode(withoutTags);
+        return WhitespaceRegex.Replace(decoded, " ").Trim();
+    }
+
+    private string BuildSystemPrompt(CustomerContext customer, string relevantProducts, IList<MarketLocationDto> markets, string liveShippingContext, string rewardText)
     {
         var sb = new System.Text.StringBuilder();
 
@@ -481,6 +596,7 @@ public class ChatService
 
             Rules:
             - For questions about product ingredients, benefits, or common wellness uses (e.g., magnesium for cramps or muscle tension, lavender for sleep, oatmeal for dry skin), provide helpful, balanced general wellness information and common customer experiences, while gently noting that customers should check with a GP for persistent health concerns. Do not decline or claim you lack information simply because a question asks about general ingredient benefits.
+            - Delivery & Shipping Questions: Always use the 'Current Shipping Options & Free Delivery Rules' section below as the authoritative source for exact delivery methods, prices, and which option(s) qualify for free delivery (it supersedes any older pricing or free-delivery text in the static Shipping Policy). Clearly note when faster/upgraded options (such as Tracked 24) are paid upgrades not included in free delivery.
             - Review Rewards: If a customer asks about discounts, or if they have previously purchased an item on the site (check their Recent Orders) or at a market, let them know they can receive a {{rewardText}} discount code on their next purchase if they write a review for a product they've bought! Encourage them to log in or register at /login and visit the product page using its direct URL (e.g. /mo-chridhe) to leave their review.
             - Post-Login or Context Continuity: If the customer mentions they have logged in or registered (e.g. "I'm logged in", "done", "all done"), or confirms wanting a product previously discussed:
               * Greet them warmly (use their first name if available in customer context).
@@ -556,6 +672,12 @@ public class ChatService
         {
             sb.AppendLine($"\nProducts relevant to their query:");
             sb.AppendLine(relevantProducts);
+        }
+
+        // Live shipping options, free-delivery eligibility, and ShippingInfo topic
+        if (!string.IsNullOrWhiteSpace(liveShippingContext))
+        {
+            sb.AppendLine(liveShippingContext);
         }
 
         // Store policies
