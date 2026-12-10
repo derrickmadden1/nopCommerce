@@ -1606,6 +1606,8 @@ public partial class AdminMapperConfiguration : BaseMapperProfile
             .ForMember(model => model.FreeShippingOverXEnabled_OverrideForStore, options => options.Ignore())
             .ForMember(model => model.FreeShippingOverXIncludingTax_OverrideForStore, options => options.Ignore())
             .ForMember(model => model.FreeShippingOverXValue_OverrideForStore, options => options.Ignore())
+            .ForMember(model => model.FreeShippingOverXShippingMethodIds_OverrideForStore, options => options.Ignore())
+            .ForMember(model => model.AvailableShippingMethods, options => options.Ignore())
             .ForMember(model => model.GoogleMapsApiKey_OverrideForStore, options => options.Ignore())
             .ForMember(model => model.HideShippingTotal_OverrideForStore, options => options.Ignore())
             .ForMember(model => model.NotifyCustomerAboutShippingFromMultipleLocations_OverrideForStore, options => options.Ignore())

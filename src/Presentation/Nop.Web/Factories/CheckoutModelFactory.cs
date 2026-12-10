@@ -401,7 +401,7 @@ public partial class CheckoutModelFactory : ICheckoutModelFactory
                 };
 
                 //adjust rate
-                var (shippingTotal, _) = await _orderTotalCalculationService.AdjustShippingRateAsync(shippingOption.Rate, cart, shippingOption.IsPickupInStore);
+                var (shippingTotal, _) = await _orderTotalCalculationService.AdjustShippingRateAsync(shippingOption.Rate, cart, shippingOption);
 
                 var (rateBase, _) = await _taxService.GetShippingPriceAsync(shippingTotal, customer);
                 var rate = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(rateBase, await _workContext.GetWorkingCurrencyAsync());
@@ -427,10 +427,13 @@ public partial class CheckoutModelFactory : ICheckoutModelFactory
             {
                 var shippingOptionToSelect = model.ShippingMethods.ToList()
                     .Find(so =>
-                        !string.IsNullOrEmpty(so.Name) &&
-                        so.Name.Equals(selectedShippingOption.Name, StringComparison.InvariantCultureIgnoreCase) &&
                         !string.IsNullOrEmpty(so.ShippingRateComputationMethodSystemName) &&
-                        so.ShippingRateComputationMethodSystemName.Equals(selectedShippingOption.ShippingRateComputationMethodSystemName, StringComparison.InvariantCultureIgnoreCase));
+                        so.ShippingRateComputationMethodSystemName.Equals(selectedShippingOption.ShippingRateComputationMethodSystemName, StringComparison.InvariantCultureIgnoreCase) &&
+                        ((so.ShippingOption?.ShippingMethodId.HasValue == true &&
+                          selectedShippingOption.ShippingMethodId.HasValue &&
+                          so.ShippingOption.ShippingMethodId.Value == selectedShippingOption.ShippingMethodId.Value) ||
+                         (!string.IsNullOrEmpty(so.Name) &&
+                          so.Name.Equals(selectedShippingOption.Name, StringComparison.InvariantCultureIgnoreCase))));
                 if (shippingOptionToSelect != null)
                     shippingOptionToSelect.Selected = true;
             }

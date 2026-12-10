@@ -31,6 +31,7 @@ using Nop.Services.Helpers;
 using Nop.Services.Localization;
 using Nop.Services.Media;
 using Nop.Services.Payments;
+using Nop.Services.Shipping;
 using Nop.Services.Stores;
 using Nop.Services.Themes;
 using Nop.Web.Areas.Admin.Infrastructure.Mapper.Extensions;
@@ -71,6 +72,7 @@ public partial class SettingModelFactory : ISettingModelFactory
     protected readonly IReturnRequestModelFactory _returnRequestModelFactory;
     protected readonly IReviewTypeModelFactory _reviewTypeModelFactory;
     protected readonly ISettingService _settingService;
+    protected readonly IShippingMethodsService _shippingMethodsService;
     protected readonly IStoreContext _storeContext;
     protected readonly IStoreService _storeService;
     protected readonly IThemeProvider _themeProvider;
@@ -102,6 +104,7 @@ public partial class SettingModelFactory : ISettingModelFactory
         IPictureService pictureService,
         IReturnRequestModelFactory returnRequestModelFactory,
         ISettingService settingService,
+        IShippingMethodsService shippingMethodsService,
         IStoreContext storeContext,
         IStoreService storeService,
         IThemeProvider themeProvider,
@@ -130,6 +133,7 @@ public partial class SettingModelFactory : ISettingModelFactory
         _pictureService = pictureService;
         _returnRequestModelFactory = returnRequestModelFactory;
         _settingService = settingService;
+        _shippingMethodsService = shippingMethodsService;
         _storeContext = storeContext;
         _storeService = storeService;
         _themeProvider = themeProvider;
@@ -1050,6 +1054,14 @@ public partial class SettingModelFactory : ISettingModelFactory
         model.ActiveStoreScopeConfiguration = storeId;
         model.PrimaryStoreCurrencyCode = (await _currencyService.GetCurrencyByIdAsync(_currencySettings.PrimaryStoreCurrencyId))?.CurrencyCode;
         model.SortShippingValues = await shippingSettings.ShippingSorting.ToSelectListAsync();
+        model.FreeShippingOverXShippingMethodIds = shippingSettings.FreeShippingOverXShippingMethodIds?.ToList() ?? new List<int>();
+        model.AvailableShippingMethods = (await _shippingMethodsService.GetAllShippingMethodsAsync())
+            .Select(sm => new SelectListItem
+            {
+                Text = sm.Name,
+                Value = sm.Id.ToString(),
+                Selected = model.FreeShippingOverXShippingMethodIds.Contains(sm.Id)
+            }).ToList();
 
         //fill in overridden values
         if (storeId > 0)
@@ -1064,6 +1076,7 @@ public partial class SettingModelFactory : ISettingModelFactory
             model.FreeShippingOverXEnabled_OverrideForStore = await _settingService.SettingExistsAsync(shippingSettings, x => x.FreeShippingOverXEnabled, storeId);
             model.FreeShippingOverXValue_OverrideForStore = await _settingService.SettingExistsAsync(shippingSettings, x => x.FreeShippingOverXValue, storeId);
             model.FreeShippingOverXIncludingTax_OverrideForStore = await _settingService.SettingExistsAsync(shippingSettings, x => x.FreeShippingOverXIncludingTax, storeId);
+            model.FreeShippingOverXShippingMethodIds_OverrideForStore = await _settingService.SettingExistsAsync(shippingSettings, x => x.FreeShippingOverXShippingMethodIds, storeId);
             model.EstimateShippingCartPageEnabled_OverrideForStore = await _settingService.SettingExistsAsync(shippingSettings, x => x.EstimateShippingCartPageEnabled, storeId);
             model.EstimateShippingProductPageEnabled_OverrideForStore = await _settingService.SettingExistsAsync(shippingSettings, x => x.EstimateShippingProductPageEnabled, storeId);
             model.EstimateShippingCityNameEnabled_OverrideForStore = await _settingService.SettingExistsAsync(shippingSettings, x => x.EstimateShippingCityNameEnabled, storeId);

@@ -9629,6 +9629,12 @@
   <LocaleResource Name="Admin.Configuration.Settings.Shipping.FreeShippingOverXValue.Hint">
     <Value>All orders with a total greater than the value of 'X' will qualify for free shipping.</Value>
   </LocaleResource>
+  <LocaleResource Name="Admin.Configuration.Settings.Shipping.FreeShippingOverXShippingMethodIds">
+    <Value>Eligible shipping methods</Value>
+  </LocaleResource>
+  <LocaleResource Name="Admin.Configuration.Settings.Shipping.FreeShippingOverXShippingMethodIds.Hint">
+    <Value>Select the shipping methods eligible for 'Free shipping over X'. Leave empty to apply free shipping to all shipping methods.</Value>
+  </LocaleResource>
   <LocaleResource Name="Admin.Configuration.Settings.Shipping.GoogleMapsApiKey">
     <Value>Google maps API key</Value>
   </LocaleResource>

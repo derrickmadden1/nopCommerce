@@ -8,6 +8,7 @@ public partial record OrderTotalsModel : BaseNopModel
     {
         TaxRates = new List<TaxRate>();
         GiftCards = new List<GiftCard>();
+        FreeShippingOverXMethodNames = new List<string>();
     }
     public bool IsEditable { get; set; }
 
@@ -20,6 +21,10 @@ public partial record OrderTotalsModel : BaseNopModel
     public string SelectedShippingMethod { get; set; }
     public bool IsPickupInStore { get; set; }
     public bool HideShippingTotal { get; set; }
+    public bool FreeShippingOverXEnabled { get; set; }
+    public decimal FreeShippingOverXValue { get; set; }
+    public IList<string> FreeShippingOverXMethodNames { get; set; }
+    public bool IsSelectedShippingEligibleForFreeShipping { get; set; }
 
     public string PaymentMethodAdditionalFee { get; set; }
 

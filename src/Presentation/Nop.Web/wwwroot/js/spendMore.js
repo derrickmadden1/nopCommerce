@@ -16,6 +16,19 @@
          return;
       }
 
+      var freeShippingEnabled = totalInfo.attr("data-free-shipping-enabled");
+      if (freeShippingEnabled === "false") {
+         return;
+      }
+
+      var threshold = parseFloat(totalInfo.attr("data-free-shipping-value"));
+      if (isNaN(threshold) || threshold <= 0) {
+         threshold = 40;
+      }
+
+      var eligibleMethods = (totalInfo.attr("data-free-shipping-methods") || "").trim();
+      var isSelectedEligible = totalInfo.attr("data-selected-shipping-eligible") !== "false";
+
       function parseValue(selector) {
          var element = $(selector + " .value-summary");
          if (element.length === 0) return 0;
@@ -29,11 +42,22 @@
       var orderTotalDiscount = parseValue(".discount-total");
 
       var effectiveSubtotal = subtotal + subtotalDiscount + orderTotalDiscount;
-      var spendMore = 40 - effectiveSubtotal;
-      var spendMoreMessage = 'Free delivery on all orders over £40.00';
+      var spendMore = threshold - effectiveSubtotal;
+      var deliveryLabel = eligibleMethods ? (eligibleMethods + ' delivery') : 'delivery';
+      var spendMoreMessage = eligibleMethods
+         ? 'Free ' + deliveryLabel + ' on orders over £' + threshold.toFixed(2)
+         : 'Free delivery on all orders over £' + threshold.toFixed(2);
 
       if (spendMore <= 10) {
-         spendMoreMessage = spendMore <= 0 ? 'Free delivery' : 'Spend another £' + spendMore.toFixed(2) + ' for free delivery';
+         if (spendMore <= 0) {
+            if (eligibleMethods && !isSelectedEligible) {
+               spendMoreMessage = 'Free ' + deliveryLabel + ' available';
+            } else {
+               spendMoreMessage = eligibleMethods ? 'Free ' + deliveryLabel : 'Free delivery';
+            }
+         } else {
+            spendMoreMessage = 'Spend another £' + spendMore.toFixed(2) + ' for free ' + deliveryLabel;
+         }
       }
 
       $(".order-total").after('<tr class="spend-more-row"><td colspan="2">' + spendMoreMessage + '</td></tr>');

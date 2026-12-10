@@ -39,4 +39,9 @@ public partial class ShippingOption
     /// Gets or sets a display order
     /// </summary>
     public int? DisplayOrder { get; set; }
+
+    /// <summary>
+    /// Gets or sets the shipping method identifier (when provided by an offline shipping rate computation method)
+    /// </summary>
+    public int? ShippingMethodId { get; set; }
 }

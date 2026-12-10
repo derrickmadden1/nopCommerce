@@ -14,6 +14,7 @@ using Nop.Services.Configuration;
 using Nop.Services.Customers;
 using Nop.Services.Discounts;
 using Nop.Services.Orders;
+using Nop.Services.Shipping;
 using Nop.Services.Stores;
 using Nop.Tests.Nop.Services.Tests.Payments;
 using NUnit.Framework;
@@ -753,5 +754,78 @@ public class OrderTotalCalculationServiceTests : ServiceTest
         appliedDiscounts.Count.Should().Be(0);
 
         await _discountService.DeleteDiscountAsync(discount);
+    }
+
+    [Test]
+    public async Task FreeShippingOverXShouldOnlyApplyToEligibleShippingMethods()
+    {
+        var shippingMethodsService = GetService<IShippingMethodsService>();
+        var tracked48 = new ShippingMethod { Name = "Royal Mail Tracked 48", DisplayOrder = 1 };
+        var tracked24 = new ShippingMethod { Name = "Royal Mail Tracked 24", DisplayOrder = 2 };
+        await shippingMethodsService.InsertShippingMethodAsync(tracked48);
+        await shippingMethodsService.InsertShippingMethodAsync(tracked24);
+
+        var shippingSettings = GetService<ShippingSettings>();
+        var origEnabled = shippingSettings.FreeShippingOverXEnabled;
+        var origValue = shippingSettings.FreeShippingOverXValue;
+        var origMethods = shippingSettings.FreeShippingOverXShippingMethodIds?.ToList() ?? new List<int>();
+
+        var product = await _productService.GetProductBySkuAsync("FR_451_RB");
+        var origFreeShipping = product.IsFreeShipping;
+        product.IsFreeShipping = false;
+        await _productService.UpdateProductAsync(product);
+
+        try
+        {
+            shippingSettings.FreeShippingOverXEnabled = true;
+            shippingSettings.FreeShippingOverXValue = 40M;
+            shippingSettings.FreeShippingOverXShippingMethodIds = new List<int> { tracked48.Id };
+            await _settingService.SaveSettingAsync(shippingSettings);
+
+            var calcService = GetService<IOrderTotalCalculationService>();
+            var cart = await GetShoppingCartAsync();
+
+            var tracked48Option = new ShippingOption { ShippingMethodId = tracked48.Id, Name = tracked48.Name, Rate = 3.85M };
+            var tracked24Option = new ShippingOption { ShippingMethodId = tracked24.Id, Name = tracked24.Name, Rate = 7.65M };
+            var tracked48NameOnlyOption = new ShippingOption { Name = tracked48.Name, Rate = 3.85M };
+            var tracked24NameOnlyOption = new ShippingOption { Name = tracked24.Name, Rate = 7.65M };
+
+            // Subtotal > 40: Tracked 48 is free, Tracked 24 is NOT free
+            (await calcService.IsFreeShippingAsync(cart, 50M, tracked48Option)).Should().BeTrue();
+            (await calcService.IsFreeShippingAsync(cart, 50M, tracked24Option)).Should().BeFalse();
+
+            // Fallback matching by name when ShippingMethodId is not populated (e.g. legacy cached attribute)
+            (await calcService.IsFreeShippingAsync(cart, 50M, tracked48NameOnlyOption)).Should().BeTrue();
+            (await calcService.IsFreeShippingAsync(cart, 50M, tracked24NameOnlyOption)).Should().BeFalse();
+
+            // Subtotal <= 40: neither is free
+            (await calcService.IsFreeShippingAsync(cart, 34.50M, tracked48Option)).Should().BeFalse();
+            (await calcService.IsFreeShippingAsync(cart, 34.50M, tracked24Option)).Should().BeFalse();
+
+            // AdjustShippingRateAsync respects eligibility
+            var (adjusted48, _) = await calcService.AdjustShippingRateAsync(tracked48Option.Rate, cart, tracked48Option);
+            var (adjusted24, _) = await calcService.AdjustShippingRateAsync(tracked24Option.Rate, cart, tracked24Option);
+            adjusted48.Should().Be(0M);
+            adjusted24.Should().Be(7.65M);
+
+            // Empty eligible list applies to all shipping methods (backward compatible)
+            shippingSettings.FreeShippingOverXShippingMethodIds = new List<int>();
+            await _settingService.SaveSettingAsync(shippingSettings);
+            var calcServiceAll = GetService<IOrderTotalCalculationService>();
+            (await calcServiceAll.IsFreeShippingAsync(cart, 50M, tracked24Option)).Should().BeTrue();
+        }
+        finally
+        {
+            shippingSettings.FreeShippingOverXEnabled = origEnabled;
+            shippingSettings.FreeShippingOverXValue = origValue;
+            shippingSettings.FreeShippingOverXShippingMethodIds = origMethods;
+            await _settingService.SaveSettingAsync(shippingSettings);
+
+            product.IsFreeShipping = origFreeShipping;
+            await _productService.UpdateProductAsync(product);
+
+            await shippingMethodsService.DeleteShippingMethodAsync(tracked48);
+            await shippingMethodsService.DeleteShippingMethodAsync(tracked24);
+        }
     }
 }

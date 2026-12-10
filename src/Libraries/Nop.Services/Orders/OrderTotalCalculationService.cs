@@ -12,6 +12,7 @@ using Nop.Services.Catalog;
 using Nop.Services.Common;
 using Nop.Services.Customers;
 using Nop.Services.Discounts;
+using Nop.Services.Localization;
 using Nop.Services.Payments;
 using Nop.Services.Shipping;
 using Nop.Services.Tax;
@@ -32,11 +33,13 @@ public partial class OrderTotalCalculationService : IOrderTotalCalculationServic
     protected readonly IDiscountService _discountService;
     protected readonly IGenericAttributeService _genericAttributeService;
     protected readonly IGiftCardService _giftCardService;
+    protected readonly ILocalizationService _localizationService;
     protected readonly IOrderService _orderService;
     protected readonly IPaymentService _paymentService;
     protected readonly IPriceCalculationService _priceCalculationService;
     protected readonly IProductService _productService;
     protected readonly IRewardPointService _rewardPointService;
+    protected readonly IShippingMethodsService _shippingMethodsService;
     protected readonly IShippingPluginManager _shippingPluginManager;
     protected readonly IShippingService _shippingService;
     protected readonly IShoppingCartService _shoppingCartService;
@@ -59,11 +62,13 @@ public partial class OrderTotalCalculationService : IOrderTotalCalculationServic
         IDiscountService discountService,
         IGenericAttributeService genericAttributeService,
         IGiftCardService giftCardService,
+        ILocalizationService localizationService,
         IOrderService orderService,
         IPaymentService paymentService,
         IPriceCalculationService priceCalculationService,
         IProductService productService,
         IRewardPointService rewardPointService,
+        IShippingMethodsService shippingMethodsService,
         IShippingPluginManager shippingPluginManager,
         IShippingService shippingService,
         IShoppingCartService shoppingCartService,
@@ -82,11 +87,13 @@ public partial class OrderTotalCalculationService : IOrderTotalCalculationServic
         _discountService = discountService;
         _genericAttributeService = genericAttributeService;
         _giftCardService = giftCardService;
+        _localizationService = localizationService;
         _orderService = orderService;
         _paymentService = paymentService;
         _priceCalculationService = priceCalculationService;
         _productService = productService;
         _rewardPointService = rewardPointService;
+        _shippingMethodsService = shippingMethodsService;
         _shippingPluginManager = shippingPluginManager;
         _shippingService = shippingService;
         _shoppingCartService = shoppingCartService;
@@ -416,7 +423,10 @@ public partial class OrderTotalCalculationService : IOrderTotalCalculationServic
 
         if (await _shoppingCartService.ShoppingCartRequiresShippingAsync(restoredCart))
         {
-            if (!await IsFreeShippingAsync(restoredCart, _shippingSettings.FreeShippingOverXIncludingTax ? subTotalInclTax : subTotalExclTax))
+            if (!await IsFreeShippingInternalAsync(restoredCart,
+                    _shippingSettings.FreeShippingOverXIncludingTax ? subTotalInclTax : subTotalExclTax,
+                    null,
+                    updatedOrder.PickupInStore ? null : updatedOrder.ShippingMethod))
             {
                 var shippingTotal = decimal.Zero;
                 if (!string.IsNullOrEmpty(updatedOrder.ShippingRateComputationMethodSystemName))
@@ -1003,15 +1013,62 @@ public partial class OrderTotalCalculationService : IOrderTotalCalculationServic
     }
 
     /// <summary>
+    /// Checks whether a shipping option or shipping method name is eligible for 'Free shipping over X'
+    /// </summary>
+    /// <param name="shippingOption">Shipping option</param>
+    /// <param name="shippingMethodName">Shipping method name (fallback when shipping option is unavailable)</param>
+    /// <returns>
+    /// A task that represents the asynchronous operation
+    /// The task result contains a value indicating whether the option is eligible for free shipping over X
+    /// </returns>
+    protected virtual async Task<bool> IsShippingOptionEligibleForFreeShippingOverXAsync(ShippingOption shippingOption = null, string shippingMethodName = null)
+    {
+        if (_shippingSettings.FreeShippingOverXShippingMethodIds == null || !_shippingSettings.FreeShippingOverXShippingMethodIds.Any())
+            return true;
+
+        if (shippingOption != null)
+        {
+            if (shippingOption.IsPickupInStore)
+                return false;
+
+            if (shippingOption.ShippingMethodId.HasValue)
+                return _shippingSettings.FreeShippingOverXShippingMethodIds.Contains(shippingOption.ShippingMethodId.Value);
+
+            shippingMethodName = shippingOption.Name;
+        }
+
+        if (string.IsNullOrWhiteSpace(shippingMethodName))
+            return false;
+
+        var shippingMethods = await _shippingMethodsService.GetAllShippingMethodsAsync();
+        foreach (var shippingMethod in shippingMethods)
+        {
+            if (!_shippingSettings.FreeShippingOverXShippingMethodIds.Contains(shippingMethod.Id))
+                continue;
+
+            if (string.Equals(shippingMethod.Name, shippingMethodName, StringComparison.InvariantCultureIgnoreCase))
+                return true;
+
+            var localizedName = await _localizationService.GetLocalizedAsync(shippingMethod, x => x.Name);
+            if (string.Equals(localizedName, shippingMethodName, StringComparison.InvariantCultureIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Gets a value indicating whether shipping is free
     /// </summary>
     /// <param name="cart">Cart</param>
     /// <param name="subTotal">Subtotal amount; pass null to calculate subtotal</param>
+    /// <param name="shippingOption">Shipping option</param>
+    /// <param name="shippingMethodName">Shipping method name</param>
     /// <returns>
     /// A task that represents the asynchronous operation
     /// The task result contains a value indicating whether shipping is free
     /// </returns>
-    public virtual async Task<bool> IsFreeShippingAsync(IList<ShoppingCartItem> cart, decimal? subTotal = null)
+    protected virtual async Task<bool> IsFreeShippingInternalAsync(IList<ShoppingCartItem> cart, decimal? subTotal, ShippingOption shippingOption, string shippingMethodName)
     {
         //check whether customer is in a customer role with free shipping applied
         var customer = await _customerService.GetCustomerByIdAsync(cart.FirstOrDefault()?.CustomerId ?? 0);
@@ -1025,6 +1082,9 @@ public partial class OrderTotalCalculationService : IOrderTotalCalculationServic
 
         //free shipping over $X
         if (!_shippingSettings.FreeShippingOverXEnabled)
+            return false;
+
+        if (!await IsShippingOptionEligibleForFreeShippingOverXAsync(shippingOption, shippingMethodName))
             return false;
 
         if (!subTotal.HasValue)
@@ -1041,6 +1101,35 @@ public partial class OrderTotalCalculationService : IOrderTotalCalculationServic
     }
 
     /// <summary>
+    /// Gets a value indicating whether shipping is free
+    /// </summary>
+    /// <param name="cart">Cart</param>
+    /// <param name="subTotal">Subtotal amount; pass null to calculate subtotal</param>
+    /// <returns>
+    /// A task that represents the asynchronous operation
+    /// The task result contains a value indicating whether shipping is free
+    /// </returns>
+    public virtual async Task<bool> IsFreeShippingAsync(IList<ShoppingCartItem> cart, decimal? subTotal = null)
+    {
+        return await IsFreeShippingInternalAsync(cart, subTotal, null, null);
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether shipping is free for a specific shipping option
+    /// </summary>
+    /// <param name="cart">Cart</param>
+    /// <param name="subTotal">Subtotal amount; pass null to calculate subtotal</param>
+    /// <param name="shippingOption">Shipping option</param>
+    /// <returns>
+    /// A task that represents the asynchronous operation
+    /// The task result contains a value indicating whether shipping is free
+    /// </returns>
+    public virtual async Task<bool> IsFreeShippingAsync(IList<ShoppingCartItem> cart, decimal? subTotal, ShippingOption shippingOption)
+    {
+        return await IsFreeShippingInternalAsync(cart, subTotal, shippingOption, shippingOption?.Name);
+    }
+
+    /// <summary>
     /// Adjust shipping rate (free shipping, additional charges, discounts)
     /// </summary>
     /// <param name="shippingRate">Shipping rate to adjust</param>
@@ -1053,8 +1142,41 @@ public partial class OrderTotalCalculationService : IOrderTotalCalculationServic
     public virtual async Task<(decimal adjustedShippingRate, List<Discount> appliedDiscounts)> AdjustShippingRateAsync(decimal shippingRate, IList<ShoppingCartItem> cart,
         bool applyToPickupInStore = false)
     {
+        return await AdjustShippingRateInternalAsync(shippingRate, cart, applyToPickupInStore, null);
+    }
+
+    /// <summary>
+    /// Adjust shipping rate (free shipping, additional charges, discounts)
+    /// </summary>
+    /// <param name="shippingRate">Shipping rate to adjust</param>
+    /// <param name="cart">Cart</param>
+    /// <param name="shippingOption">Shipping option</param>
+    /// <returns>
+    /// A task that represents the asynchronous operation
+    /// The task result contains the adjusted shipping rate. Applied discounts
+    /// </returns>
+    public virtual async Task<(decimal adjustedShippingRate, List<Discount> appliedDiscounts)> AdjustShippingRateAsync(decimal shippingRate, IList<ShoppingCartItem> cart,
+        ShippingOption shippingOption)
+    {
+        return await AdjustShippingRateInternalAsync(shippingRate, cart, shippingOption?.IsPickupInStore ?? false, shippingOption);
+    }
+
+    /// <summary>
+    /// Adjust shipping rate (free shipping, additional charges, discounts)
+    /// </summary>
+    /// <param name="shippingRate">Shipping rate to adjust</param>
+    /// <param name="cart">Cart</param>
+    /// <param name="applyToPickupInStore">Adjust shipping rate to pickup in store shipping option rate</param>
+    /// <param name="shippingOption">Shipping option</param>
+    /// <returns>
+    /// A task that represents the asynchronous operation
+    /// The task result contains the adjusted shipping rate. Applied discounts
+    /// </returns>
+    protected virtual async Task<(decimal adjustedShippingRate, List<Discount> appliedDiscounts)> AdjustShippingRateInternalAsync(decimal shippingRate, IList<ShoppingCartItem> cart,
+        bool applyToPickupInStore, ShippingOption shippingOption)
+    {
         //free shipping
-        if (await IsFreeShippingAsync(cart))
+        if (await IsFreeShippingAsync(cart, null, shippingOption))
             return (decimal.Zero, new List<Discount>());
 
         var customer = await _customerService.GetShoppingCartCustomerAsync(cart);
@@ -1112,19 +1234,19 @@ public partial class OrderTotalCalculationService : IOrderTotalCalculationServic
 
         var customer = await _customerService.GetShoppingCartCustomerAsync(cart);
 
-        var isFreeShipping = await IsFreeShippingAsync(cart);
-        if (isFreeShipping)
-            return (decimal.Zero, taxRate, appliedDiscounts);
-
         ShippingOption shippingOption = null;
         var store = await _storeContext.GetCurrentStoreAsync();
         if (customer != null)
             shippingOption = await _genericAttributeService.GetAttributeAsync<ShippingOption>(customer, NopCustomerDefaults.SelectedShippingOptionAttribute, store.Id);
 
+        var isFreeShipping = await IsFreeShippingAsync(cart, null, shippingOption);
+        if (isFreeShipping)
+            return (decimal.Zero, taxRate, appliedDiscounts);
+
         if (shippingOption != null)
         {
             //use last shipping option (get from cache)
-            (shippingTotal, appliedDiscounts) = await AdjustShippingRateAsync(shippingOption.Rate, cart, shippingOption.IsPickupInStore);
+            (shippingTotal, appliedDiscounts) = await AdjustShippingRateAsync(shippingOption.Rate, cart, shippingOption);
         }
         else
         {
@@ -1206,19 +1328,19 @@ public partial class OrderTotalCalculationService : IOrderTotalCalculationServic
 
         var customer = await _customerService.GetShoppingCartCustomerAsync(cart);
 
-        var isFreeShipping = await IsFreeShippingAsync(cart);
-        if (isFreeShipping)
-            return (decimal.Zero, decimal.Zero, taxRate, appliedDiscounts);
-
         ShippingOption shippingOption = null;
         var store = await _storeContext.GetCurrentStoreAsync();
         if (customer != null)
             shippingOption = await _genericAttributeService.GetAttributeAsync<ShippingOption>(customer, NopCustomerDefaults.SelectedShippingOptionAttribute, store.Id);
 
+        var isFreeShipping = await IsFreeShippingAsync(cart, null, shippingOption);
+        if (isFreeShipping)
+            return (decimal.Zero, decimal.Zero, taxRate, appliedDiscounts);
+
         if (shippingOption != null)
         {
             //use last shipping option (get from cache)
-            (shippingTotal, appliedDiscounts) = await AdjustShippingRateAsync(shippingOption.Rate, cart, shippingOption.IsPickupInStore);
+            (shippingTotal, appliedDiscounts) = await AdjustShippingRateAsync(shippingOption.Rate, cart, shippingOption);
         }
         else
         {
