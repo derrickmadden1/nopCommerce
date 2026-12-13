@@ -1,4 +1,4 @@
-﻿@model CheckoutCompletedModel
+@model CheckoutCompletedModel
 @{
     Layout = "_ColumnsOne";
 
@@ -37,3 +37,4 @@
         @await Component.InvokeAsync(typeof(WidgetViewComponent), new { widgetZone = PublicWidgetZones.CheckoutCompletedBottom, additionalData = Model })
     </div>
 </div>
+@await Html.PartialAsync("_GoogleCustomerReviews", Model)
