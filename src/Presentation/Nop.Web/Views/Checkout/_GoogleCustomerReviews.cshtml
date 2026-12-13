@@ -1,0 +1,96 @@
+@model CheckoutCompletedModel
+@using System.Globalization
+@using System.Text.Json
+@using Nop.Core
+@using Nop.Services.Catalog
+@using Nop.Services.Common
+@using Nop.Services.Directory
+@using Nop.Services.Orders
+@inject IAddressService addressService
+@inject ICountryService countryService
+@inject IOrderService orderService
+@inject IProductService productService
+@inject IWorkContext workContext
+
+@{
+    const long merchantId = 126629226;
+    var order = await orderService.GetOrderByIdAsync(Model.OrderId);
+    string gcrPayloadJson = null;
+
+    if (order != null)
+    {
+        var billingAddress = await addressService.GetAddressByIdAsync(order.BillingAddressId);
+        var shippingAddress = order.ShippingAddressId.HasValue
+            ? await addressService.GetAddressByIdAsync(order.ShippingAddressId.Value)
+            : null;
+        var pickupAddress = order.PickupAddressId.HasValue
+            ? await addressService.GetAddressByIdAsync(order.PickupAddressId.Value)
+            : null;
+
+        var email = billingAddress?.Email;
+        if (string.IsNullOrWhiteSpace(email))
+            email = shippingAddress?.Email;
+        if (string.IsNullOrWhiteSpace(email))
+            email = (await workContext.GetCurrentCustomerAsync())?.Email;
+
+        if (!string.IsNullOrWhiteSpace(email))
+        {
+            var deliveryAddress = shippingAddress ?? pickupAddress ?? billingAddress;
+            var deliveryCountry = deliveryAddress != null
+                ? await countryService.GetCountryByAddressAsync(deliveryAddress)
+                : null;
+            var deliveryCountryCode = !string.IsNullOrWhiteSpace(deliveryCountry?.TwoLetterIsoCode)
+                ? deliveryCountry.TwoLetterIsoCode.ToUpperInvariant()
+                : "GB";
+
+            var orderId = !string.IsNullOrWhiteSpace(order.CustomOrderNumber)
+                ? order.CustomOrderNumber
+                : order.Id.ToString(CultureInfo.InvariantCulture);
+
+            // Use customer-selected delivery date if available; otherwise default to 5 days from order creation
+            var estimatedDeliveryDate = (order.DesiredDeliveryDateUtc ?? order.CreatedOnUtc.AddDays(5))
+                .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+            var payload = new Dictionary<string, object>
+            {
+                ["merchant_id"] = merchantId,
+                ["order_id"] = orderId,
+                ["email"] = email.Trim(),
+                ["delivery_country"] = deliveryCountryCode,
+                ["estimated_delivery_date"] = estimatedDeliveryDate
+            };
+
+            var orderItems = await orderService.GetOrderItemsAsync(order.Id);
+            var productIds = orderItems.Select(item => item.ProductId).Distinct().ToArray();
+            if (productIds.Length > 0)
+            {
+                var products = await productService.GetProductsByIdsAsync(productIds);
+                var gtins = products
+                    .Where(p => !string.IsNullOrWhiteSpace(p.Gtin))
+                    .Select(p => p.Gtin.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Select(gtin => new { gtin })
+                    .ToList();
+
+                if (gtins.Count > 0)
+                    payload["products"] = gtins;
+            }
+
+            gcrPayloadJson = JsonSerializer.Serialize(payload);
+        }
+    }
+}
+
+@if (!string.IsNullOrEmpty(gcrPayloadJson))
+{
+    <!-- BEGIN GCR Opt-in Module Code -->
+    <script asp-location="None">
+        window.renderOptIn = function () {
+            window.gapi.load('surveyoptin', function () {
+                window.gapi.surveyoptin.render(@Html.Raw(gcrPayloadJson));
+            });
+        };
+    </script>
+    <script src="https://apis.google.com/js/platform.js?onload=renderOptIn" async defer asp-location="None"></script>
+    <!-- END GCR Opt-in Module Code -->
+}
