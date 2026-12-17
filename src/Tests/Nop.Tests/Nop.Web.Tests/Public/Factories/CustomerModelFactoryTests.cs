@@ -1,9 +1,10 @@
-﻿using AwesomeAssertions;
+using AwesomeAssertions;
 using Nop.Core;
 using Nop.Core.Domain.Catalog;
 using Nop.Core.Domain.Customers;
 using Nop.Services.Attributes;
 using Nop.Services.Configuration;
+using Nop.Services.Messages;
 using Nop.Web.Factories;
 using Nop.Web.Models.Customer;
 using NUnit.Framework;
@@ -118,6 +119,58 @@ public class CustomerModelFactoryTests : WebTest
         var model = await _customerModelFactory.PrepareRegisterModelAsync(new RegisterModel(), false);
         model.AvailableTimeZones.Any().Should().BeTrue();
         model.CustomerAttributes.Any().Should().BeTrue();
+    }
+
+    [Test]
+    public async Task PrepareRegisterModelIgnoresUnknownNewsletterSubscriptionTypesAndPreservesValidSelection()
+    {
+        var store = await GetService<IStoreContext>().GetCurrentStoreAsync();
+        var subscriptionTypes = await GetService<INewsLetterSubscriptionTypeService>().GetAllNewsLetterSubscriptionTypesAsync(store.Id);
+        subscriptionTypes.Should().NotBeEmpty();
+
+        var validType = subscriptionTypes.First();
+        var inputModel = new RegisterModel
+        {
+            NewsLetterSubscriptions =
+            [
+                new NewsLetterSubscriptionModel { TypeId = 0, IsActive = true },
+                new NewsLetterSubscriptionModel { TypeId = 999999, IsActive = true },
+                new NewsLetterSubscriptionModel { TypeId = validType.Id, IsActive = true }
+            ]
+        };
+
+        var model = await _customerModelFactory.PrepareRegisterModelAsync(inputModel, excludeProperties: true, setDefaultValues: false);
+
+        model.NewsLetterSubscriptions.Should().HaveCount(subscriptionTypes.Count);
+        model.NewsLetterSubscriptions.Should().NotContain(x => x.TypeId == 0 || x.TypeId == 999999);
+        model.NewsLetterSubscriptions.Single(x => x.TypeId == validType.Id).IsActive.Should().BeTrue();
+        model.NewsLetterSubscriptions.Single(x => x.TypeId == validType.Id).Name.Should().NotBeNullOrEmpty();
+    }
+
+    [Test]
+    public async Task PrepareCustomerInfoModelIgnoresUnknownNewsletterSubscriptionTypesAndPreservesValidSelection()
+    {
+        var store = await GetService<IStoreContext>().GetCurrentStoreAsync();
+        var subscriptionTypes = await GetService<INewsLetterSubscriptionTypeService>().GetAllNewsLetterSubscriptionTypesAsync(store.Id);
+        subscriptionTypes.Should().NotBeEmpty();
+
+        var validType = subscriptionTypes.First();
+        var inputModel = new CustomerInfoModel
+        {
+            NewsLetterSubscriptions =
+            [
+                new NewsLetterSubscriptionModel { TypeId = 0, IsActive = true },
+                new NewsLetterSubscriptionModel { TypeId = 999999, IsActive = true },
+                new NewsLetterSubscriptionModel { TypeId = validType.Id, IsActive = true }
+            ]
+        };
+
+        var model = await _customerModelFactory.PrepareCustomerInfoModelAsync(inputModel, _customer, excludeProperties: true);
+
+        model.NewsLetterSubscriptions.Should().HaveCount(subscriptionTypes.Count);
+        model.NewsLetterSubscriptions.Should().NotContain(x => x.TypeId == 0 || x.TypeId == 999999);
+        model.NewsLetterSubscriptions.Single(x => x.TypeId == validType.Id).IsActive.Should().BeTrue();
+        model.NewsLetterSubscriptions.Single(x => x.TypeId == validType.Id).Name.Should().NotBeNullOrEmpty();
     }
 
     [Test]
