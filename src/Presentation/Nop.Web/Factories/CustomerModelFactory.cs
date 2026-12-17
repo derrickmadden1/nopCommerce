@@ -268,10 +268,20 @@ public partial class CustomerModelFactory : ICustomerModelFactory
                 model.Username = customer.Username;
 
             //prepare newsletter subscriptions by model
-            foreach (var newsLetterSubscription in model.NewsLetterSubscriptions)
+            var selectedTypeIds = model.NewsLetterSubscriptions
+                ?.Where(x => x != null && x.IsActive)
+                .Select(x => x.TypeId)
+                .ToHashSet() ?? [];
+            model.NewsLetterSubscriptions = new List<NewsLetterSubscriptionModel>();
+            foreach (var newsLetterSubscriptionType in newsLetterSubscriptionTypes)
             {
-                var newsLetterSubscriptionType = newsLetterSubscriptionTypes.FirstOrDefault(x => x.Id == newsLetterSubscription.TypeId);
-                newsLetterSubscription.Name = await _localizationService.GetLocalizedAsync(newsLetterSubscriptionType, x => x.Name);
+                var nsModel = new NewsLetterSubscriptionModel
+                {
+                    TypeId = newsLetterSubscriptionType.Id,
+                    Name = await _localizationService.GetLocalizedAsync(newsLetterSubscriptionType, x => x.Name),
+                    IsActive = selectedTypeIds.Contains(newsLetterSubscriptionType.Id)
+                };
+                model.NewsLetterSubscriptions.Add(nsModel);
             }
         }
 
@@ -491,10 +501,20 @@ public partial class CustomerModelFactory : ICustomerModelFactory
         else
         {
             //prepare newsletter subscriptions by model
-            foreach (var newsLetterSubscription in model.NewsLetterSubscriptions)
+            var selectedTypeIds = model.NewsLetterSubscriptions
+                ?.Where(x => x != null && x.IsActive)
+                .Select(x => x.TypeId)
+                .ToHashSet() ?? [];
+            model.NewsLetterSubscriptions = new List<NewsLetterSubscriptionModel>();
+            foreach (var newsLetterSubscriptionType in newsLetterSubscriptionTypes)
             {
-                var newsLetterSubscriptionType = newsLetterSubscriptionTypes.FirstOrDefault(x => x.Id == newsLetterSubscription.TypeId);
-                newsLetterSubscription.Name = await _localizationService.GetLocalizedAsync(newsLetterSubscriptionType, x => x.Name);
+                var nsModel = new NewsLetterSubscriptionModel
+                {
+                    TypeId = newsLetterSubscriptionType.Id,
+                    Name = await _localizationService.GetLocalizedAsync(newsLetterSubscriptionType, x => x.Name),
+                    IsActive = selectedTypeIds.Contains(newsLetterSubscriptionType.Id)
+                };
+                model.NewsLetterSubscriptions.Add(nsModel);
             }
         }
 
