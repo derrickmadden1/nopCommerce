@@ -1,4 +1,4 @@
-﻿using System.Data;
+using System.Data;
 using FluentMigrator;
 using Nop.Core.Domain.Customers;
 using Nop.Core.Domain.Directory;
@@ -94,7 +94,8 @@ public class SchemaMigration : ForwardOnlyMigration
             .AsString(int.MaxValue)
             .Nullable();
 
-        this.AddOrAlterForeignKeyColumnFor<Customer, Currency>(t => t.CurrencyId, onDelete: Rule.SetNull)
+        this.AddOrAlterForeignKeyColumnFor<Customer, Currency>(t => t.CurrencyId)
+            .OnDelete(Rule.SetNull)
             .Nullable();
 
         this.AddOrAlterColumnFor<Customer>(t => t.CurrencyId)
