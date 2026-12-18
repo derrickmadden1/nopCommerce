@@ -1,0 +1,275 @@
+name: Daily Upstream Sync (nopCommerce)
+
+on:
+  schedule:
+    # Runs daily at 03:30 UTC (must live on the repository's default branch)
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+    inputs:
+      upstream_branch:
+        description: 'Upstream branch to merge from'
+        required: true
+        default: 'develop'
+        type: string
+      target_branch:
+        description: 'Target branch for the sync PR'
+        required: true
+        default: 'develop'
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: https://github.com/nopSolutions/nopCommerce.git
+  UPSTREAM_BRANCH: ${{ github.event.inputs.upstream_branch || 'develop' }}
+  TARGET_BRANCH: ${{ github.event.inputs.target_branch || 'develop' }}
+  SOLUTION_PATH: src/NopCommerce.sln
+
+jobs:
+  sync-upstream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          fetch-depth: 0
+
+      - name: Configure Git & zdiff3 conflict markers
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config merge.conflictStyle zdiff3
+
+      - name: Check for open sync PRs or unresolved conflict issues
+        id: guard
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          OPEN_PRS=$(gh pr list --label "upstream-sync" --state open --json number --jq 'length')
+          OPEN_ISSUES=$(gh issue list --label "needs-antigravity-merge" --state open --json number --jq 'length')
+
+          if [ "$OPEN_PRS" -gt 0 ] || [ "$OPEN_ISSUES" -gt 0 ]; then
+            echo "Existing sync PR ($OPEN_PRS) or conflict issue ($OPEN_ISSUES) is still open. Skipping to avoid pileup."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch upstream and check for new commits
+        id: upstream
+        if: steps.guard.outputs.skip == 'false'
+        run: |
+          git remote get-url upstream >/dev/null 2>&1 || git remote add upstream "$UPSTREAM_REPO"
+          git fetch upstream "$UPSTREAM_BRANCH"
+
+          NEW_COMMITS=$(git rev-list --count "HEAD..upstream/$UPSTREAM_BRANCH")
+          echo "commit_count=$NEW_COMMITS" >> "$GITHUB_OUTPUT"
+          echo "Found $NEW_COMMITS new upstream commit(s)."
+
+          if [ "$NEW_COMMITS" -gt 0 ]; then
+            BRANCH_NAME="sync/upstream-$(date -u +%Y-%m-%d)"
+            echo "sync_branch=$BRANCH_NAME" >> "$GITHUB_OUTPUT"
+
+            # Capture short log for PR/Issue body
+            git log --oneline -n 25 "HEAD..upstream/$UPSTREAM_BRANCH" > /tmp/upstream_commits.txt
+          fi
+
+      - name: Attempt merge with upstream
+        id: merge
+        if: steps.guard.outputs.skip == 'false' && steps.upstream.outputs.commit_count != '0'
+        env:
+          SYNC_BRANCH: ${{ steps.upstream.outputs.sync_branch }}
+        run: |
+          git checkout -B "$SYNC_BRANCH"
+
+          set +e
+          git merge --no-edit "upstream/$UPSTREAM_BRANCH" 2>&1 | tee /tmp/merge_output.txt
+          MERGE_EXIT=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$MERGE_EXIT" -eq 0 ]; then
+            echo "conflict=false" >> "$GITHUB_OUTPUT"
+            echo "push_failed=false" >> "$GITHUB_OUTPUT"
+            echo "Clean merge succeeded."
+          else
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
+            git status --porcelain | grep -E '^(DD|AU|UD|UA|DU|AA|UU) ' > /tmp/conflicted_files.txt || true
+
+            if [ -s /tmp/conflicted_files.txt ]; then
+              echo "Merge conflicts detected in:"
+              cat /tmp/conflicted_files.txt
+            else
+              echo "Merge failed without unmerged conflict markers. See merge output above."
+            fi
+
+            # Stage conflict markers onto the sync branch so you can pull & resolve directly in Antigravity
+            git add -A
+            if ! git diff --cached --quiet; then
+              git commit -m "chore(sync): WIP upstream/$UPSTREAM_BRANCH merge with conflicts for Antigravity"
+              if git push -f origin "$SYNC_BRANCH"; then
+                echo "push_failed=false" >> "$GITHUB_OUTPUT"
+              else
+                echo "Warning: failed to push $SYNC_BRANCH (upstream may have modified .github/workflows/)."
+                echo "push_failed=true" >> "$GITHUB_OUTPUT"
+              fi
+            else
+              echo "push_failed=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Setup .NET SDK
+        if: steps.merge.outputs.conflict == 'false'
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            **/*.csproj
+            src/Directory.Build.props
+
+      - name: Restore, Build, and Test Solution
+        id: verify
+        if: steps.merge.outputs.conflict == 'false'
+        continue-on-error: true
+        run: |
+          dotnet restore "$SOLUTION_PATH"
+          dotnet build "$SOLUTION_PATH" -c Release --no-restore
+          dotnet test "$SOLUTION_PATH" -c Release --no-build --logger "console;verbosity=minimal"
+
+      - name: Open PR to target branch (Clean Merge & Passing Build)
+        id: open_pr
+        if: steps.merge.outputs.conflict == 'false' && steps.verify.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SYNC_BRANCH: ${{ steps.upstream.outputs.sync_branch }}
+          COMMIT_COUNT: ${{ steps.upstream.outputs.commit_count }}
+        run: |
+          gh label create "upstream-sync" --color "0E8A16" --description "Automated upstream nopCommerce sync" --force
+
+          if ! git push -f origin "$SYNC_BRANCH"; then
+            echo "Warning: failed to push $SYNC_BRANCH (upstream may have modified .github/workflows/)."
+            echo "push_failed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "push_failed=false" >> "$GITHUB_OUTPUT"
+
+          MIGRATION_NOTE=""
+          if [ -n "$(git diff --name-only "origin/$TARGET_BRANCH..$SYNC_BRANCH" -- '*Nop.Data/Migrations*')" ]; then
+            MIGRATION_NOTE='> **Heads up:** This update includes FluentMigrator changes under `Nop.Data/Migrations/`. Review schema changes before deploying.'
+          fi
+
+          {
+            printf 'Automated daily sync from `nopSolutions/nopCommerce` (`%s`) into `%s`.\n\n' "$UPSTREAM_BRANCH" "$TARGET_BRANCH"
+            printf -- '- **New upstream commits:** %s\n' "$COMMIT_COUNT"
+            printf -- '- **Merge status:** Clean (no conflicts)\n'
+            printf -- '- **Verification:** `dotnet build` and `dotnet test` (Release) passed\n'
+            if [ -n "$MIGRATION_NOTE" ]; then
+              printf '\n%s\n' "$MIGRATION_NOTE"
+            fi
+            printf '\n### Recent Upstream Commits\n```text\n'
+            cat /tmp/upstream_commits.txt
+            printf '```\n'
+          } > /tmp/pr_body.md
+
+          gh pr create \
+            --base "$TARGET_BRANCH" \
+            --head "$SYNC_BRANCH" \
+            --title "chore(sync): merge upstream/$UPSTREAM_BRANCH into $TARGET_BRANCH ($(date -u +%Y-%m-%d))" \
+            --body-file /tmp/pr_body.md \
+            --label "upstream-sync"
+
+      - name: Flag Merge Conflict, Push Rejection, or Build Failure for Antigravity
+        if: >-
+          steps.merge.outputs.conflict == 'true' ||
+          (steps.merge.outputs.conflict == 'false' && steps.verify.outcome != 'success') ||
+          steps.open_pr.outputs.push_failed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SYNC_BRANCH: ${{ steps.upstream.outputs.sync_branch }}
+          MERGE_CONFLICT: ${{ steps.merge.outputs.conflict }}
+          MERGE_PUSH_FAILED: ${{ steps.merge.outputs.push_failed }}
+          PR_PUSH_FAILED: ${{ steps.open_pr.outputs.push_failed }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create "upstream-sync" --color "0E8A16" --description "Automated upstream nopCommerce sync" --force
+          gh label create "needs-antigravity-merge" --color "D93F0B" --description "Requires manual conflict or build resolution in Antigravity" --force
+
+          PUSH_FAILED="false"
+
+          if [ "$MERGE_CONFLICT" == "true" ]; then
+            PUSH_FAILED="$MERGE_PUSH_FAILED"
+            if [ "$PUSH_FAILED" == "true" ]; then
+              REASON=$(printf 'Git merge from `upstream/%s` into `%s` failed or could not be pushed to `origin/%s` (for example, if upstream modified `.github/workflows/`).' "$UPSTREAM_BRANCH" "$TARGET_BRANCH" "$SYNC_BRANCH")
+            else
+              REASON=$(printf 'Git merge conflicts were detected and committed with `zdiff3` markers on branch `%s`.' "$SYNC_BRANCH")
+            fi
+            TITLE="chore(sync): resolve upstream merge conflicts ($SYNC_BRANCH)"
+          elif [ "$PR_PUSH_FAILED" == "true" ]; then
+            PUSH_FAILED="true"
+            REASON=$(printf 'Git merged cleanly and build/tests passed, but pushing `%s` was rejected by GitHub (likely because upstream modified `.github/workflows/`, which `GITHUB_TOKEN` cannot push).' "$SYNC_BRANCH")
+            TITLE="chore(sync): push upstream sync with workflow changes ($SYNC_BRANCH)"
+          else
+            if ! git push -f origin "$SYNC_BRANCH"; then
+              PUSH_FAILED="true"
+              REASON=$(printf 'Git merged cleanly, but the build/unit tests failed AND pushing `%s` was rejected (likely due to `.github/workflows/` changes).' "$SYNC_BRANCH")
+            else
+              REASON=$(printf 'Git merged cleanly, but build or unit tests failed on branch `%s`.' "$SYNC_BRANCH")
+            fi
+            TITLE="chore(sync): fix upstream sync build/test failure ($SYNC_BRANCH)"
+          fi
+
+          {
+            printf '%s\n\n' "$REASON"
+
+            if [ "$MERGE_CONFLICT" == "true" ] && [ -s /tmp/conflicted_files.txt ]; then
+              printf '### Conflicted Files (`git status --porcelain`)\n```text\n'
+              cat /tmp/conflicted_files.txt
+              printf '```\n\n'
+            elif [ "$MERGE_CONFLICT" == "true" ] && [ -s /tmp/merge_output.txt ]; then
+              printf '### Merge Output\n```text\n'
+              tail -n 50 /tmp/merge_output.txt
+              printf '```\n\n'
+            else
+              printf 'Inspect the [Actions run](%s) for details.\n\n' "$RUN_URL"
+            fi
+
+            printf '### How to Resolve in Antigravity\n'
+            if [ "$PUSH_FAILED" == "true" ]; then
+              printf '1. Recreate the sync branch locally:\n'
+              printf '   ```powershell\n'
+              printf '   git fetch origin %s\n' "$TARGET_BRANCH"
+              printf '   git fetch upstream %s\n' "$UPSTREAM_BRANCH"
+              printf '   git checkout -B %s origin/%s\n' "$SYNC_BRANCH" "$TARGET_BRANCH"
+              printf '   git merge upstream/%s\n' "$UPSTREAM_BRANCH"
+              printf '   ```\n'
+            else
+              printf '1. Pull the pre-staged branch locally:\n'
+              printf '   ```powershell\n'
+              printf '   git fetch origin %s\n' "$SYNC_BRANCH"
+              printf '   git checkout %s\n' "$SYNC_BRANCH"
+              printf '   ```\n'
+            fi
+
+            printf '2. Open Antigravity and paste:\n'
+            if [ "$PUSH_FAILED" == "true" ]; then
+              printf '   > Resolve any `zdiff3` merge markers or build/test errors on `%s` while preserving all custom plugins and overrides documented in `.agents/rules/fork-integrity.md`, verify `dotnet build` and `dotnet test`, and push to `origin/%s`.\n' "$SYNC_BRANCH" "$SYNC_BRANCH"
+            else
+              printf '   > Resolve any `zdiff3` merge markers (note: conflicted files were committed as a WIP merge, so `git status` will look clean—verify zero `<<<<<<<` markers remain) or build/test errors on `%s` while preserving all custom plugins and overrides documented in `.agents/rules/fork-integrity.md`, verify `dotnet build` and `dotnet test`, optionally amend/squash the WIP commit, and push to `origin/%s`.\n' "$SYNC_BRANCH" "$SYNC_BRANCH"
+            fi
+            printf '3. Once pushed, open and merge the PR into `%s` (then promote `%s` to `main` once validated) and close this issue.\n' "$TARGET_BRANCH" "$TARGET_BRANCH"
+          } > /tmp/issue_body.md
+
+          gh issue create \
+            --title "$TITLE" \
+            --body-file /tmp/issue_body.md \
+            --label "upstream-sync,needs-antigravity-merge"
