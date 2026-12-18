@@ -27,6 +27,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  GH_REPO: ${{ github.repository }}
   UPSTREAM_REPO: https://github.com/nopSolutions/nopCommerce.git
   UPSTREAM_BRANCH: ${{ github.event.inputs.upstream_branch || 'develop' }}
   TARGET_BRANCH: ${{ github.event.inputs.target_branch || 'develop' }}
