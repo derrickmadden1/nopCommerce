@@ -67,7 +67,10 @@ namespace Nop.Plugin.Misc.ReviewReward.Infrastructure
 
         private async Task ProcessRewardAsync(ProductReview review)
         {
-            var customer = await _customerService.GetCustomerByIdAsync(review.CustomerId);
+            if (!review.CustomerId.HasValue)
+                return;
+
+            var customer = await _customerService.GetCustomerByIdAsync(review.CustomerId.Value);
             if (customer == null || await _customerService.IsGuestAsync(customer))
                 return;
 
