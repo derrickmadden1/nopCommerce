@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.RateLimiting;
 using System.Threading.Tasks;
@@ -6,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection;
 using Nop.Plugin.Misc.UniversalCommerce.Domain;
+using Nop.Plugin.Misc.UniversalCommerce.Models;
 
 namespace Nop.Plugin.Misc.UniversalCommerce.Infrastructure
 {
@@ -13,17 +17,46 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Infrastructure
     {
         public Func<OnRejectedContext, CancellationToken, ValueTask>? OnRejected => async (context, token) =>
         {
+            var ucpSettings = context.HttpContext.RequestServices.GetService<UcpSettings>();
+            var version = ucpSettings?.GetEffectiveProtocolVersion() ?? UcpSettings.DefaultProtocolVersion;
+            var retryAfterSeconds = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter)
+                ? Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds))
+                : (ucpSettings?.WindowInSeconds > 0 ? ucpSettings.WindowInSeconds : 60);
+
             context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
             context.HttpContext.Response.ContentType = "application/json";
+            context.HttpContext.Response.Headers["Retry-After"] = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+
+            var error = new UcpErrorResponse
+            {
+                Ucp = new UcpEnvelope
+                {
+                    Version = version,
+                    Status = "error"
+                },
+                Messages = new List<UcpMessage>
+                {
+                    new()
+                    {
+                        Type = "error",
+                        Code = "rate_limit_exceeded",
+                        Content = "Too many requests. Please retry after the Retry-After interval.",
+                        Severity = "recoverable"
+                    }
+                }
+            };
+
             await context.HttpContext.Response.WriteAsync(
-                "{\"error\": \"Too many requests. Agent traffic threshold exceeded.\"}",
+                JsonSerializer.Serialize(error),
                 cancellationToken: token);
         };
 
         public RateLimitPartition<string> GetPartition(HttpContext httpContext)
         {
             var ucpSettings = httpContext.RequestServices.GetRequiredService<UcpSettings>();
-            return RateLimitPartition.GetFixedWindowLimiter("UcpAgentPolicy", partition => new FixedWindowRateLimiterOptions
+            var partitionKey = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+            return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = ucpSettings.PermitLimit > 0 ? ucpSettings.PermitLimit : 100,
                 Window = TimeSpan.FromSeconds(ucpSettings.WindowInSeconds > 0 ? ucpSettings.WindowInSeconds : 60),

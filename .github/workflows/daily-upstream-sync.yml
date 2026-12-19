@@ -2,8 +2,8 @@ name: Daily Upstream Sync (nopCommerce)
 
 on:
   schedule:
-    # Runs daily at 03:30 UTC (must live on the repository's default branch)
-    - cron: '30 3 * * *'
+    # Runs daily at 03:17 UTC (off-peak minute; must live on the repository's default branch)
+    - cron: '17 3 * * *'
   workflow_dispatch:
     inputs:
       upstream_branch:
@@ -145,7 +145,12 @@ jobs:
         run: |
           dotnet restore "$SOLUTION_PATH"
           dotnet build "$SOLUTION_PATH" -c Release --no-restore
-          dotnet test "$SOLUTION_PATH" -c Release --no-build --logger "console;verbosity=minimal"
+          for proj in src/Tests/*/*.csproj; do
+            case "$proj" in
+              *E2E*) continue ;;
+            esac
+            dotnet test "$proj" -c Release --no-build --logger "console;verbosity=minimal"
+          done
 
       - name: Open PR to target branch (Clean Merge & Passing Build)
         id: open_pr

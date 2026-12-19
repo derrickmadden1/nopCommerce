@@ -8,28 +8,19 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Infrastructure
     {
         public void RegisterRoutes(IEndpointRouteBuilder endpointRouteBuilder)
         {
-            // Standard root path handling for the Google Agent crawler
+            // Standard UCP discovery profile endpoint
             endpointRouteBuilder.MapControllerRoute(
                 name: "Plugin.Misc.UniversalCommerce.WellKnown",
                 pattern: ".well-known/ucp",
                 defaults: new { controller = "UcpApi", action = "GetManifest" });
 
+            // Storefront cart handoff route referenced by continue_url
             endpointRouteBuilder.MapControllerRoute(
-                name: "Plugin.Misc.UniversalCommerce.CatalogSearchPost",
-                pattern: "api/ucp/v1/catalog/search",
-                defaults: new { controller = "UcpApi", action = "CatalogSearch" });
-
-            endpointRouteBuilder.MapControllerRoute(
-                name: "Plugin.Misc.UniversalCommerce.ProductsGet",
-                pattern: "api/ucp/v1/products",
-                defaults: new { controller = "UcpApi", action = "ProductsGet" });
-
-            endpointRouteBuilder.MapControllerRoute(
-                name: "Plugin.Misc.UniversalCommerce.Checkout",
-                pattern: "api/ucp/v1/checkout",
-                defaults: new { controller = "UcpApi", action = "AgentCheckout" });
+                name: "Plugin.Misc.UniversalCommerce.ContinueCart",
+                pattern: "ucp/cart/{id}",
+                defaults: new { controller = "UcpApi", action = "ContinueCart" });
         }
 
-        public int Priority => 3000; // Overrides basic route evaluation bindings
+        public int Priority => 3000; // Overrides generic slug route evaluation
     }
 }

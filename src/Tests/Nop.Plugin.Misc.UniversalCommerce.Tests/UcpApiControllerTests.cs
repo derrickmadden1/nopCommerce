@@ -1,26 +1,32 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Moq;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Serialization;
 using Nop.Core;
 using Nop.Core.Domain.Catalog;
-using Nop.Core.Domain.Common;
 using Nop.Core.Domain.Customers;
 using Nop.Core.Domain.Directory;
+using Nop.Core.Domain.Discounts;
 using Nop.Core.Domain.Orders;
+using Nop.Core.Domain.Seo;
 using Nop.Core.Domain.Stores;
 using Nop.Plugin.Misc.UniversalCommerce.Controllers;
-using Nop.Plugin.Misc.UniversalCommerce.Models;
 using Nop.Plugin.Misc.UniversalCommerce.Domain;
+using Nop.Plugin.Misc.UniversalCommerce.Models;
 using Nop.Services.Catalog;
+using Nop.Services.Common;
 using Nop.Services.Customers;
 using Nop.Services.Directory;
 using Nop.Services.Logging;
 using Nop.Services.Orders;
-using Nop.Services.Seo;
-using Nop.Services.Shipping;
+using Nop.Services.Tax;
 using Xunit;
 
 namespace Nop.Plugin.Misc.UniversalCommerce.Tests
@@ -28,14 +34,18 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
     public class UcpApiControllerTests
     {
         private readonly Mock<IProductService> _productServiceMock;
+        private readonly Mock<IProductAttributeService> _productAttributeServiceMock;
+        private readonly Mock<IProductAttributeParser> _productAttributeParserMock;
         private readonly Mock<ICustomerService> _customerServiceMock;
         private readonly Mock<IShoppingCartService> _shoppingCartServiceMock;
-        private readonly Mock<IOrderProcessingService> _orderProcessingServiceMock;
-        private readonly Mock<IOrderService> _orderServiceMock;
-        private readonly Mock<IShipmentService> _shipmentServiceMock;
-        private readonly Mock<ICountryService> _countryServiceMock;
+        private readonly Mock<IOrderTotalCalculationService> _orderTotalCalculationServiceMock;
+        private readonly Mock<ITaxService> _taxServiceMock;
+        private readonly Mock<ICurrencyService> _currencyServiceMock;
+        private readonly CurrencySettings _currencySettings;
+        private readonly Mock<IGenericAttributeService> _genericAttributeServiceMock;
         private readonly Mock<IStoreContext> _storeContextMock;
-        private readonly Mock<IUrlRecordService> _urlRecordServiceMock;
+        private readonly Mock<IWorkContext> _workContextMock;
+        private readonly SeoSettings _seoSettings;
         private readonly Mock<ILogger> _loggerMock;
         private readonly UcpSettings _ucpSettings;
         private readonly UcpApiController _controller;
@@ -43,32 +53,65 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
         public UcpApiControllerTests()
         {
             _productServiceMock = new Mock<IProductService>();
+            _productAttributeServiceMock = new Mock<IProductAttributeService>();
+            _productAttributeParserMock = new Mock<IProductAttributeParser>();
             _customerServiceMock = new Mock<ICustomerService>();
             _shoppingCartServiceMock = new Mock<IShoppingCartService>();
-            _orderProcessingServiceMock = new Mock<IOrderProcessingService>();
-            _orderServiceMock = new Mock<IOrderService>();
-            _shipmentServiceMock = new Mock<IShipmentService>();
-            _countryServiceMock = new Mock<ICountryService>();
+            _orderTotalCalculationServiceMock = new Mock<IOrderTotalCalculationService>();
+            _taxServiceMock = new Mock<ITaxService>();
+            _currencyServiceMock = new Mock<ICurrencyService>();
+            _currencySettings = new CurrencySettings { PrimaryStoreCurrencyId = 1 };
+            _genericAttributeServiceMock = new Mock<IGenericAttributeService>();
             _storeContextMock = new Mock<IStoreContext>();
-            _urlRecordServiceMock = new Mock<IUrlRecordService>();
+            _workContextMock = new Mock<IWorkContext>();
+            _seoSettings = new SeoSettings { WwwRequirement = WwwRequirement.WithWww };
             _loggerMock = new Mock<ILogger>();
-            _ucpSettings = new UcpSettings { Enabled = true, ProtocolVersion = "1.0", AllowAutonomousCheckout = true };
+            _ucpSettings = new UcpSettings
+            {
+                Enabled = true,
+                ProtocolVersion = UcpSettings.DefaultProtocolVersion,
+                CartExpirationHours = 24
+            };
+
+            _storeContextMock.Setup(x => x.GetCurrentStoreAsync()).ReturnsAsync(new Store
+            {
+                Id = 1,
+                Name = "Rose Cottage Croft",
+                Url = "https://rosecottagecroft.co.uk/",
+                SslEnabled = true
+            });
+
+            _currencyServiceMock.Setup(x => x.GetCurrencyByIdAsync(1)).ReturnsAsync(new Currency
+            {
+                Id = 1,
+                CurrencyCode = "GBP"
+            });
+
+            _taxServiceMock
+                .Setup(x => x.GetProductPriceAsync(It.IsAny<Product>(), It.IsAny<decimal>(), true, It.IsAny<Customer>()))
+                .ReturnsAsync((Product _, decimal price, bool _, Customer _) => (price, 20m));
+
+            _orderTotalCalculationServiceMock
+                .Setup(x => x.GetShoppingCartSubTotalAsync(It.IsAny<IList<ShoppingCartItem>>(), true))
+                .ReturnsAsync((0m, new List<Discount>(), 0m, 0m, new SortedDictionary<decimal, decimal>()));
 
             _controller = new UcpApiController(
                 _productServiceMock.Object,
+                _productAttributeServiceMock.Object,
+                _productAttributeParserMock.Object,
                 _customerServiceMock.Object,
                 _shoppingCartServiceMock.Object,
-                _orderProcessingServiceMock.Object,
-                _orderServiceMock.Object,
-                _shipmentServiceMock.Object,
-                _countryServiceMock.Object,
+                _orderTotalCalculationServiceMock.Object,
+                _taxServiceMock.Object,
+                _currencyServiceMock.Object,
+                _currencySettings,
+                _genericAttributeServiceMock.Object,
                 _storeContextMock.Object,
-                _urlRecordServiceMock.Object,
+                _workContextMock.Object,
+                _seoSettings,
                 _loggerMock.Object,
-                _ucpSettings
-            );
-            
-            // Setup a dummy HttpContext so Response.Headers doesn't throw NullReferenceException
+                _ucpSettings);
+
             _controller.ControllerContext = new ControllerContext
             {
                 HttpContext = new DefaultHttpContext()
@@ -76,307 +119,474 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
         }
 
         [Fact]
-        public async Task CheckInventory_ReturnsFreeShipping_WhenSubTotalExceedsThreshold()
+        public async Task GetManifest_ReturnsCartOnlyProfile_WithCanonicalWwwHostAndOfficialSchema()
         {
-            // Arrange
-            var sku = "TEST-1";
-            var request = new UcpInventoryRequest { Sku = sku, Quantity = 2 };
-            var product = new Product
-            {
-                Sku = sku,
-                Price = 25.00m,
-                Published = true,
-                ManageInventoryMethodId = 1, // Track inventory
-                StockQuantity = 10
-            };
-            
-            _productServiceMock.Setup(x => x.GetProductBySkuAsync(sku)).ReturnsAsync(product);
-
-            // Act
-            var result = await _controller.CheckInventory(request) as JsonResult;
-
-            // Assert
-            Assert.NotNull(result);
-            dynamic data = result!.Value!;
-            
-            // Validate availability
-            Assert.True((bool)data.GetType().GetProperty("available")!.GetValue(data, null)!);
-            
-            // Validate shipping option
-            var shippingOptions = data.GetType().GetProperty("shipping_options")!.GetValue(data, null)!;
-            var firstOption = (shippingOptions as Array)!.GetValue(0)!;
-            decimal cost = (decimal)firstOption.GetType().GetProperty("cost")!.GetValue(firstOption, null)!;
-            string id = (string)firstOption.GetType().GetProperty("id")!.GetValue(firstOption, null)!;
-            
-            Assert.Equal(0.00m, cost);
-            Assert.Equal("free_shipping", id);
-        }
-
-        [Fact]
-        public async Task CheckInventory_ReturnsStandardShipping_WhenSubTotalBelowThreshold()
-        {
-            // Arrange
-            var sku = "TEST-2";
-            var request = new UcpInventoryRequest { Sku = sku, Quantity = 1 };
-            var product = new Product
-            {
-                Sku = sku,
-                Price = 15.00m,
-                Published = true,
-                ManageInventoryMethodId = 1,
-                StockQuantity = 5
-            };
-            
-            _productServiceMock.Setup(x => x.GetProductBySkuAsync(sku)).ReturnsAsync(product);
-
-            // Act
-            var result = await _controller.CheckInventory(request) as JsonResult;
-
-            // Assert
-            Assert.NotNull(result);
-            dynamic data = result!.Value!;
-            
-            var shippingOptions = data.GetType().GetProperty("shipping_options")!.GetValue(data, null)!;
-            var firstOption = (shippingOptions as Array)!.GetValue(0)!;
-            decimal cost = (decimal)firstOption.GetType().GetProperty("cost")!.GetValue(firstOption, null)!;
-            string id = (string)firstOption.GetType().GetProperty("id")!.GetValue(firstOption, null)!;
-            
-            Assert.Equal(3.85m, cost);
-            Assert.Equal("standard_shipping", id);
-        }
-
-        [Fact]
-        public async Task AgentCheckout_ReturnsBadRequest_WhenAp2TokenIsMissing()
-        {
-            // Arrange
-            var sku = "TEST-3";
-            var request = new Nop.Plugin.Misc.UniversalCommerce.Controllers.Ap2CheckoutRequest(sku, 1, "test@test.com", null!,  new Nop.Plugin.Misc.UniversalCommerce.Controllers.Ap2Addr("John", "Doe", "123 Main St", "London", "W1", "GB"));
-            var product = new Product { Sku = sku };
-            
-            _productServiceMock.Setup(x => x.GetProductBySkuAsync(sku)).ReturnsAsync(product);
-
-            // Act
-            var result = await _controller.AgentCheckout(request) as BadRequestObjectResult;
-
-            // Assert
-            Assert.NotNull(result);
-            dynamic data = result!.Value!;
-            Assert.Equal("AP2 token required.", (string)data.GetType().GetProperty("error")!.GetValue(data, null)!);
-        }
-
-        [Fact]
-        public async Task AgentCheckout_PlacesOrderSuccessfully_WithCorrectShipping()
-        {
-            // Arrange
-            var sku = "TEST-4";
-            var request = new Nop.Plugin.Misc.UniversalCommerce.Controllers.Ap2CheckoutRequest(sku, 1, "test@test.com", "TOKEN_XYZ", new Nop.Plugin.Misc.UniversalCommerce.Controllers.Ap2Addr("John", "Doe", "123 Main St", "London", "W1", "GB"));
-            var product = new Product { Sku = sku, Price = 10.00m };
-            var customer = new Customer { Id = 1, Email = "test@test.com" };
-            var country = new Country { Id = 1, TwoLetterIsoCode = "GB" };
-            
-            _productServiceMock.Setup(x => x.GetProductBySkuAsync(sku)).ReturnsAsync(product);
-            _customerServiceMock.Setup(x => x.GetCustomerByEmailAsync(request.Email)).ReturnsAsync(customer);
-            _countryServiceMock.Setup(x => x.GetCountryByTwoLetterIsoCodeAsync(request.ShippingAddress.CountryTwoLetterIsoCode)).ReturnsAsync(country);
-            
-            // Mock PlaceOrder to succeed
-            var order = new Order { Id = 1234 };
-            var placeOrderResult = new PlaceOrderResult();
-            placeOrderResult.PlacedOrder = order;
-            _orderProcessingServiceMock.Setup(x => x.PlaceOrderAsync(It.IsAny<Nop.Services.Payments.ProcessPaymentRequest>()))
-                .ReturnsAsync(placeOrderResult)
-                .Callback<Nop.Services.Payments.ProcessPaymentRequest>(req => 
-                {
-                    // Assert total cost matches price + shipping (£10 + £3.85)
-                    Assert.Equal(13.85m, req.OrderTotal);
-                    Assert.Equal("TOKEN_XYZ", req.CustomValues["Ap2Token"]);
-                });
-
-            // Act
-            var result = await _controller.AgentCheckout(request) as OkObjectResult;
-
-            // Assert
-            Assert.NotNull(result);
-            dynamic data = result!.Value!;
-            Assert.True((bool)data.GetType().GetProperty("success")!.GetValue(data, null)!);
-            Assert.Equal(1234, (int)data.GetType().GetProperty("order_id")!.GetValue(data, null)!);
-            Assert.Equal(13.85m, (decimal)data.GetType().GetProperty("charged")!.GetValue(data, null)!);
-            
-            // Verify AddToCart was called
-            _shoppingCartServiceMock.Verify(x => x.AddToCartAsync(customer, product, ShoppingCartType.ShoppingCart, It.IsAny<int>(), It.IsAny<string>(), It.IsAny<decimal>(), It.IsAny<DateTime?>(), It.IsAny<DateTime?>(), request.Quantity, true), Times.Once);
-        }
-        [Fact]
-        public async Task CheckInventory_ReturnsAvailable_WhenInStock()
-        {
-            var sku = "INV-1";
-            var request = new UcpInventoryRequest { Sku = sku, Quantity = 1 };
-            var product = new Product { Sku = sku, Price = 10m, Published = true, ManageInventoryMethodId = 1, StockQuantity = 1 };
-            
-            _productServiceMock.Setup(x => x.GetProductBySkuAsync(sku)).ReturnsAsync(product);
-
-            var result = await _controller.CheckInventory(request) as JsonResult;
-            dynamic data = result!.Value!;
-            
-            Assert.True((bool)data.GetType().GetProperty("available")!.GetValue(data, null)!);
-        }
-
-        [Fact]
-        public async Task CheckInventory_ReturnsNotAvailable_WhenOutOfStock()
-        {
-            var sku = "INV-2";
-            var request = new UcpInventoryRequest { Sku = sku, Quantity = 2 };
-            var product = new Product { Sku = sku, Price = 10m, Published = true, ManageInventoryMethodId = 1, StockQuantity = 1 };
-            
-            _productServiceMock.Setup(x => x.GetProductBySkuAsync(sku)).ReturnsAsync(product);
-
-            var result = await _controller.CheckInventory(request) as JsonResult;
-            dynamic data = result!.Value!;
-            
-            Assert.False((bool)data.GetType().GetProperty("available")!.GetValue(data, null)!);
-        }
-
-        [Fact]
-        public async Task CheckInventory_ReturnsNotAvailable_WhenUnpublished()
-        {
-            var sku = "INV-3";
-            var request = new UcpInventoryRequest { Sku = sku, Quantity = 1 };
-            var product = new Product { Sku = sku, Price = 10m, Published = false, ManageInventoryMethodId = 1, StockQuantity = 10 };
-            
-            _productServiceMock.Setup(x => x.GetProductBySkuAsync(sku)).ReturnsAsync(product);
-
-            var result = await _controller.CheckInventory(request) as JsonResult;
-            dynamic data = result!.Value!;
-            
-            Assert.False((bool)data.GetType().GetProperty("available")!.GetValue(data, null)!);
-        }
-
-        [Fact]
-        public async Task CheckInventory_ReturnsAvailable_WhenTrackingDisabled()
-        {
-            var sku = "INV-4";
-            var request = new UcpInventoryRequest { Sku = sku, Quantity = 100 };
-            var product = new Product { Sku = sku, Price = 10m, Published = true, ManageInventoryMethodId = 0, StockQuantity = 0 };
-            
-            _productServiceMock.Setup(x => x.GetProductBySkuAsync(sku)).ReturnsAsync(product);
-
-            var result = await _controller.CheckInventory(request) as JsonResult;
-            dynamic data = result!.Value!;
-            
-            Assert.True((bool)data.GetType().GetProperty("available")!.GetValue(data, null)!);
-        }
-        [Fact]
-        public void GetManifest_ReturnsNotFound_WhenDisabled()
-        {
-            _ucpSettings.Enabled = false;
-
-            var result = _controller.GetManifest() as NotFoundObjectResult;
-
-            Assert.NotNull(result);
-            dynamic data = result!.Value!;
-            Assert.Equal("Agentic Commerce endpoints are currently disabled.", (string)data.GetType().GetProperty("error")!.GetValue(data, null)!);
-        }
-
-        [Fact]
-        public void GetManifest_ReturnsManifest_WhenEnabled()
-        {
-            _ucpSettings.Enabled = true;
-
-            var result = _controller.GetManifest() as JsonResult;
+            var result = await _controller.GetManifest() as JsonResult;
 
             Assert.NotNull(result);
             var manifest = Assert.IsType<Dictionary<string, object>>(result!.Value);
             Assert.True(manifest.ContainsKey("ucp"));
+            Assert.False(manifest.ContainsKey("signing_keys"));
 
             var ucp = Assert.IsType<Dictionary<string, object>>(manifest["ucp"]);
-            Assert.Equal("2026-04-08", ucp["version"]);
-            Assert.True(ucp.ContainsKey("capabilities"));
+            Assert.Equal("2026-08-25", ucp["version"]);
+            Assert.False(ucp.ContainsKey("payment_handlers"));
+
+            var services = Assert.IsType<Dictionary<string, object>>(ucp["services"]);
+            var shoppingServices = Assert.IsType<Dictionary<string, object>[]>(services["dev.ucp.shopping"]);
+            var shopping = Assert.Single(shoppingServices);
+            Assert.Equal("rest", shopping["transport"]);
+            Assert.Equal("https://www.rosecottagecroft.co.uk/api/ucp/v1", shopping["endpoint"]);
+            Assert.Equal("https://ucp.dev/2026-08-25/services/shopping/rest.openapi.json", shopping["schema"]);
+
+            var capabilities = Assert.IsType<Dictionary<string, object>>(ucp["capabilities"]);
+            Assert.Single(capabilities);
+            Assert.True(capabilities.ContainsKey("dev.ucp.shopping.cart"));
+            Assert.False(capabilities.ContainsKey("dev.ucp.shopping.checkout"));
+            Assert.False(capabilities.ContainsKey("dev.ucp.shopping.catalog_search"));
+            Assert.False(capabilities.ContainsKey("dev.ucp.shopping.order_management"));
+
+            var cartCaps = Assert.IsType<Dictionary<string, object>[]>(capabilities["dev.ucp.shopping.cart"]);
+            var cartCap = Assert.Single(cartCaps);
+            Assert.Equal("https://ucp.dev/2026-08-25/specification/shopping/cart", cartCap["spec"]);
+            Assert.Equal("https://ucp.dev/2026-08-25/schemas/shopping/cart.json", cartCap["schema"]);
 
             Assert.Equal("*", _controller.Response.Headers["Access-Control-Allow-Origin"]);
-            Assert.Equal("public, max-age=86400", _controller.Response.Headers["Cache-Control"]);
+            Assert.Equal("public, max-age=3600", _controller.Response.Headers["Cache-Control"]);
         }
 
         [Fact]
-        public void UcpApiController_HasUcpAgentPolicyRateLimitingAttribute()
+        public async Task GetManifest_FallsBackToDefaultVersion_WhenLegacyVersionStored()
+        {
+            _ucpSettings.ProtocolVersion = "1.0";
+
+            var result = await _controller.GetManifest() as JsonResult;
+
+            Assert.NotNull(result);
+            var manifest = Assert.IsType<Dictionary<string, object>>(result!.Value);
+            var ucp = Assert.IsType<Dictionary<string, object>>(manifest["ucp"]);
+            Assert.Equal(UcpSettings.DefaultProtocolVersion, ucp["version"]);
+        }
+
+        [Fact]
+        public async Task GetManifest_ReturnsUcpError404_WhenDisabled()
+        {
+            _ucpSettings.Enabled = false;
+
+            var result = await _controller.GetManifest() as ObjectResult;
+
+            Assert.NotNull(result);
+            Assert.Equal(StatusCodes.Status404NotFound, result!.StatusCode);
+            var error = Assert.IsType<UcpErrorResponse>(result.Value);
+            Assert.Equal("error", error.Ucp.Status);
+            Assert.Equal("not_found", error.Messages.Single().Code);
+        }
+
+        [Fact]
+        public async Task CreateCart_Returns201WithSpecShapedPayload_InGbpMinorUnits()
+        {
+            var cartGuid = Guid.NewGuid();
+            var cartCustomer = new Customer { Id = 42, CustomerGuid = cartGuid };
+            var product = new Product
+            {
+                Id = 101,
+                Sku = "ROSE-JAM-01",
+                Name = "Rose Petal Jam",
+                Price = 6.50m,
+                Published = true,
+                ManageInventoryMethodId = (int)ManageInventoryMethod.ManageStock,
+                StockQuantity = 10
+            };
+
+            _controller.HttpContext.Request.Headers["Request-Id"] = "req-123";
+            _productServiceMock.Setup(x => x.GetProductBySkuAsync("ROSE-JAM-01")).ReturnsAsync(product);
+            _productServiceMock.Setup(x => x.GetProductByIdAsync(101)).ReturnsAsync(product);
+            _customerServiceMock.Setup(x => x.InsertGuestCustomerAsync()).ReturnsAsync(cartCustomer);
+            _shoppingCartServiceMock
+                .Setup(x => x.AddToCartAsync(cartCustomer, product, ShoppingCartType.ShoppingCart, 1, null, 0m, null, null, 2, true, null))
+                .ReturnsAsync(new List<string>());
+            _shoppingCartServiceMock
+                .Setup(x => x.GetShoppingCartAsync(cartCustomer, ShoppingCartType.ShoppingCart, 1, null, null, null))
+                .ReturnsAsync(new List<ShoppingCartItem>
+                {
+                    new() { Id = 1, ProductId = 101, Quantity = 2, ShoppingCartType = ShoppingCartType.ShoppingCart }
+                });
+
+            var request = new UcpCartRequest
+            {
+                LineItems = new List<UcpCartLineItemInput>
+                {
+                    new()
+                    {
+                        Item = new UcpCartItemInput { Id = "ROSE-JAM-01" },
+                        Quantity = 2
+                    }
+                }
+            };
+
+            var result = await _controller.CreateCart(request) as ObjectResult;
+
+            Assert.NotNull(result);
+            Assert.Equal(StatusCodes.Status201Created, result!.StatusCode);
+            Assert.Equal("req-123", _controller.Response.Headers["Request-Id"]);
+
+            var cart = Assert.IsType<UcpCartResponse>(result.Value);
+            var expectedCartId = $"cart_{cartGuid:N}";
+            Assert.Equal(expectedCartId, cart.Id);
+            Assert.Equal("2026-08-25", cart.Ucp.Version);
+            Assert.Equal("GBP", cart.Currency);
+            Assert.Equal($"https://www.rosecottagecroft.co.uk/ucp/cart/{expectedCartId}", cart.ContinueUrl);
+            Assert.Equal($"https://www.rosecottagecroft.co.uk/api/ucp/v1/carts/{expectedCartId}", _controller.Response.Headers["Location"]);
+            Assert.False(string.IsNullOrWhiteSpace(cart.ExpiresAt));
+
+            var lineItem = Assert.Single(cart.LineItems);
+            Assert.Equal("ROSE-JAM-01", lineItem.Item.Id);
+            Assert.Equal("Rose Petal Jam", lineItem.Item.Title);
+            Assert.Equal(650L, lineItem.Item.Price);
+            Assert.Equal(2, lineItem.Quantity);
+            Assert.Equal(1300L, lineItem.Totals.Single(t => t.Type == "subtotal").Amount);
+            Assert.Equal(1300L, cart.Totals.Single(t => t.Type == "total").Amount);
+        }
+
+        [Fact]
+        public async Task CreateCart_ResolvesAttributeCombinationSku_WithOverriddenPrice()
+        {
+            var cartGuid = Guid.NewGuid();
+            var cartCustomer = new Customer { Id = 43, CustomerGuid = cartGuid };
+            var product = new Product
+            {
+                Id = 202,
+                Sku = "CANDLE-BASE",
+                Name = "Beeswax Candle",
+                Price = 10.00m,
+                Published = true,
+                ManageInventoryMethodId = (int)ManageInventoryMethod.ManageStockByAttributes
+            };
+            var combination = new ProductAttributeCombination
+            {
+                Id = 5,
+                ProductId = 202,
+                Sku = "CANDLE-LARGE",
+                AttributesXml = "<Attributes><ProductAttribute ID=\"1\"><ProductAttributeValue><Value>2</Value></ProductAttributeValue></ProductAttribute></Attributes>",
+                OverriddenPrice = 14.99m,
+                StockQuantity = 5
+            };
+
+            _productServiceMock.Setup(x => x.GetProductBySkuAsync("CANDLE-LARGE")).ReturnsAsync((Product)null!);
+            _productAttributeServiceMock.Setup(x => x.GetProductAttributeCombinationBySkuAsync("CANDLE-LARGE")).ReturnsAsync(combination);
+            _productAttributeParserMock.Setup(x => x.FindProductAttributeCombinationAsync(product, combination.AttributesXml, true)).ReturnsAsync(combination);
+            _productServiceMock.Setup(x => x.GetProductByIdAsync(202)).ReturnsAsync(product);
+            _customerServiceMock.Setup(x => x.InsertGuestCustomerAsync()).ReturnsAsync(cartCustomer);
+            _shoppingCartServiceMock
+                .Setup(x => x.AddToCartAsync(cartCustomer, product, ShoppingCartType.ShoppingCart, 1, combination.AttributesXml, 0m, null, null, 1, true, null))
+                .ReturnsAsync(new List<string>());
+            _shoppingCartServiceMock
+                .Setup(x => x.GetShoppingCartAsync(cartCustomer, ShoppingCartType.ShoppingCart, 1, null, null, null))
+                .ReturnsAsync(new List<ShoppingCartItem>
+                {
+                    new() { Id = 2, ProductId = 202, Quantity = 1, AttributesXml = combination.AttributesXml, ShoppingCartType = ShoppingCartType.ShoppingCart }
+                });
+
+            var request = new UcpCartRequest
+            {
+                LineItems = new List<UcpCartLineItemInput>
+                {
+                    new() { Item = new UcpCartItemInput { Id = "CANDLE-LARGE" }, Quantity = 1 }
+                }
+            };
+
+            var result = await _controller.CreateCart(request) as ObjectResult;
+
+            Assert.NotNull(result);
+            Assert.Equal(StatusCodes.Status201Created, result!.StatusCode);
+            var cart = Assert.IsType<UcpCartResponse>(result.Value);
+            var line = Assert.Single(cart.LineItems);
+            Assert.Equal("CANDLE-LARGE", line.Item.Id);
+            Assert.Equal(1499L, line.Item.Price);
+        }
+
+        [Fact]
+        public async Task CreateCart_Returns400WithUcpErrorObject_WhenBodyIsNullOrEmpty()
+        {
+            var result = await _controller.CreateCart(null) as ObjectResult;
+
+            Assert.NotNull(result);
+            Assert.Equal(StatusCodes.Status400BadRequest, result!.StatusCode);
+            var error = Assert.IsType<UcpErrorResponse>(result.Value);
+            Assert.Equal("error", error.Ucp.Status);
+            Assert.Equal("invalid_request", error.Messages.Single().Code);
+            Assert.Equal("recoverable", error.Messages.Single().Severity);
+            Assert.Equal("https://www.rosecottagecroft.co.uk/cart", error.ContinueUrl);
+        }
+
+        [Fact]
+        public async Task CreateCart_Returns400WithUcpErrorObject_WhenQuantityInvalid()
+        {
+            var request = new UcpCartRequest
+            {
+                LineItems = new List<UcpCartLineItemInput>
+                {
+                    new() { Item = new UcpCartItemInput { Id = "SKU-1" }, Quantity = 0 }
+                }
+            };
+
+            var result = await _controller.CreateCart(request) as ObjectResult;
+
+            Assert.NotNull(result);
+            Assert.Equal(StatusCodes.Status400BadRequest, result!.StatusCode);
+            var error = Assert.IsType<UcpErrorResponse>(result.Value);
+            Assert.Equal("$.line_items[0].quantity", error.Messages.Single().Path);
+            Assert.Equal("invalid_request", error.Messages.Single().Code);
+        }
+
+        [Fact]
+        public async Task CreateCart_Returns200WithUcpErrorEnvelope_WhenAllItemsOutOfStock()
+        {
+            var product = new Product
+            {
+                Id = 303,
+                Sku = "SOLD-OUT",
+                Name = "Sold Out Soap",
+                Price = 5.00m,
+                Published = true,
+                ManageInventoryMethodId = (int)ManageInventoryMethod.ManageStock,
+                BackorderModeId = (int)BackorderMode.NoBackorders,
+                StockQuantity = 0
+            };
+
+            _productServiceMock.Setup(x => x.GetProductBySkuAsync("SOLD-OUT")).ReturnsAsync(product);
+
+            var request = new UcpCartRequest
+            {
+                LineItems = new List<UcpCartLineItemInput>
+                {
+                    new() { Item = new UcpCartItemInput { Id = "SOLD-OUT" }, Quantity = 1 }
+                }
+            };
+
+            var result = await _controller.CreateCart(request) as OkObjectResult;
+
+            Assert.NotNull(result);
+            var error = Assert.IsType<UcpErrorResponse>(result!.Value);
+            Assert.Equal("error", error.Ucp.Status);
+            Assert.Equal("out_of_stock", error.Messages.Single().Code);
+            Assert.Equal("unrecoverable", error.Messages.Single().Severity);
+            Assert.Equal("$.line_items[0]", error.Messages.Single().Path);
+            Assert.Equal("https://www.rosecottagecroft.co.uk/", error.ContinueUrl);
+        }
+
+        [Fact]
+        public async Task GetCart_Returns404UcpError_WhenCartNotFoundOrExpired()
+        {
+            var missingResult = await _controller.GetCart("cart_invalid") as ObjectResult;
+            Assert.NotNull(missingResult);
+            Assert.Equal(StatusCodes.Status404NotFound, missingResult!.StatusCode);
+            Assert.Equal("not_found", Assert.IsType<UcpErrorResponse>(missingResult.Value).Messages.Single().Code);
+
+            var expiredGuid = Guid.NewGuid();
+            var expiredCustomer = new Customer { Id = 55, CustomerGuid = expiredGuid };
+            _customerServiceMock.Setup(x => x.GetCustomerByGuidAsync(expiredGuid)).ReturnsAsync(expiredCustomer);
+            _genericAttributeServiceMock
+                .Setup(x => x.GetAttributeAsync<string>(expiredCustomer, "UcpCart.Status", 1, null!))
+                .ReturnsAsync("active");
+            _genericAttributeServiceMock
+                .Setup(x => x.GetAttributeAsync<string>(expiredCustomer, "UcpCart.ExpiresAtUtc", 1, null!))
+                .ReturnsAsync(DateTime.UtcNow.AddHours(-1).ToString("O", CultureInfo.InvariantCulture));
+
+            var expiredResult = await _controller.GetCart($"cart_{expiredGuid:N}") as ObjectResult;
+            Assert.NotNull(expiredResult);
+            Assert.Equal(StatusCodes.Status404NotFound, expiredResult!.StatusCode);
+            Assert.Equal("not_found", Assert.IsType<UcpErrorResponse>(expiredResult.Value).Messages.Single().Code);
+        }
+
+        [Fact]
+        public async Task UpdateCart_ReplacesExistingItemsAndReturnsUpdatedTotals()
+        {
+            var cartGuid = Guid.NewGuid();
+            var cartId = $"cart_{cartGuid:N}";
+            var cartCustomer = new Customer { Id = 66, CustomerGuid = cartGuid };
+            var oldItem = new ShoppingCartItem { Id = 9, ProductId = 100, Quantity = 1 };
+            var newProduct = new Product
+            {
+                Id = 105,
+                Sku = "ROSE-TEA-01",
+                Name = "Rose Herbal Tea",
+                Price = 8.00m,
+                Published = true,
+                ManageInventoryMethodId = (int)ManageInventoryMethod.DontManageStock
+            };
+            var newCartItem = new ShoppingCartItem { Id = 11, ProductId = 105, Quantity = 3, ShoppingCartType = ShoppingCartType.ShoppingCart };
+
+            _customerServiceMock.Setup(x => x.GetCustomerByGuidAsync(cartGuid)).ReturnsAsync(cartCustomer);
+            _genericAttributeServiceMock
+                .Setup(x => x.GetAttributeAsync<string>(cartCustomer, "UcpCart.Status", 1, null!))
+                .ReturnsAsync("active");
+            _genericAttributeServiceMock
+                .Setup(x => x.GetAttributeAsync<string>(cartCustomer, "UcpCart.ExpiresAtUtc", 1, null!))
+                .ReturnsAsync(DateTime.UtcNow.AddHours(12).ToString("O", CultureInfo.InvariantCulture));
+            _productServiceMock.Setup(x => x.GetProductBySkuAsync("ROSE-TEA-01")).ReturnsAsync(newProduct);
+            _productServiceMock.Setup(x => x.GetProductByIdAsync(105)).ReturnsAsync(newProduct);
+            _shoppingCartServiceMock
+                .SetupSequence(x => x.GetShoppingCartAsync(cartCustomer, ShoppingCartType.ShoppingCart, 1, null, null, null))
+                .ReturnsAsync(new List<ShoppingCartItem> { oldItem })
+                .ReturnsAsync(new List<ShoppingCartItem> { newCartItem });
+            _shoppingCartServiceMock
+                .Setup(x => x.AddToCartAsync(cartCustomer, newProduct, ShoppingCartType.ShoppingCart, 1, null, 0m, null, null, 3, true, null))
+                .ReturnsAsync(new List<string>());
+
+            var request = new UcpCartRequest
+            {
+                LineItems = new List<UcpCartLineItemInput>
+                {
+                    new() { Item = new UcpCartItemInput { Id = "ROSE-TEA-01" }, Quantity = 3 }
+                }
+            };
+
+            var result = await _controller.UpdateCart(cartId, request) as OkObjectResult;
+
+            Assert.NotNull(result);
+            var cart = Assert.IsType<UcpCartResponse>(result!.Value);
+            Assert.Equal(cartId, cart.Id);
+            Assert.Equal(2400L, cart.Totals.Single(t => t.Type == "total").Amount);
+            _shoppingCartServiceMock.Verify(x => x.DeleteShoppingCartItemAsync(oldItem, false, false), Times.Once);
+            _shoppingCartServiceMock.Verify(
+                x => x.AddToCartAsync(cartCustomer, newProduct, ShoppingCartType.ShoppingCart, 1, null, 0m, null, null, 3, true, null),
+                Times.Once);
+        }
+
+        [Fact]
+        public async Task CancelCart_DeletesItemsAndMarksCanceled()
+        {
+            var cartGuid = Guid.NewGuid();
+            var cartId = $"cart_{cartGuid:N}";
+            var cartCustomer = new Customer { Id = 77, CustomerGuid = cartGuid };
+            var existingItem = new ShoppingCartItem { Id = 10, ProductId = 101, Quantity = 1 };
+
+            _customerServiceMock.Setup(x => x.GetCustomerByGuidAsync(cartGuid)).ReturnsAsync(cartCustomer);
+            _genericAttributeServiceMock
+                .Setup(x => x.GetAttributeAsync<string>(cartCustomer, "UcpCart.Status", 1, null!))
+                .ReturnsAsync("active");
+            _genericAttributeServiceMock
+                .Setup(x => x.GetAttributeAsync<string>(cartCustomer, "UcpCart.ExpiresAtUtc", 1, null!))
+                .ReturnsAsync(DateTime.UtcNow.AddHours(12).ToString("O", CultureInfo.InvariantCulture));
+            _shoppingCartServiceMock
+                .Setup(x => x.GetShoppingCartAsync(cartCustomer, ShoppingCartType.ShoppingCart, 1, null, null, null))
+                .ReturnsAsync(new List<ShoppingCartItem> { existingItem });
+
+            var result = await _controller.CancelCart(cartId) as OkObjectResult;
+
+            Assert.NotNull(result);
+            var response = Assert.IsType<UcpCartResponse>(result!.Value);
+            Assert.Equal("canceled", response.Status);
+            Assert.Empty(response.LineItems);
+            _shoppingCartServiceMock.Verify(x => x.DeleteShoppingCartItemAsync(existingItem, false, false), Times.Once);
+            _genericAttributeServiceMock.Verify(x => x.SaveAttributeAsync(cartCustomer, "UcpCart.Status", "canceled", 1), Times.Once);
+        }
+
+        [Fact]
+        public async Task ContinueCart_HydratesVisitorCartAndRedirectsToCanonicalCart()
+        {
+            var cartGuid = Guid.NewGuid();
+            var cartId = $"cart_{cartGuid:N}";
+            var ucpCustomer = new Customer { Id = 88, CustomerGuid = cartGuid };
+            var visitor = new Customer { Id = 99, CustomerGuid = Guid.NewGuid() };
+            var product = new Product { Id = 101, Sku = "SKU-HANDOFF", Name = "Honey", Published = true };
+            var ucpItem = new ShoppingCartItem { Id = 1, ProductId = 101, Quantity = 3, ShoppingCartType = ShoppingCartType.ShoppingCart };
+
+            _customerServiceMock.Setup(x => x.GetCustomerByGuidAsync(cartGuid)).ReturnsAsync(ucpCustomer);
+            _genericAttributeServiceMock
+                .Setup(x => x.GetAttributeAsync<string>(ucpCustomer, "UcpCart.Status", 1, null!))
+                .ReturnsAsync("active");
+            _genericAttributeServiceMock
+                .Setup(x => x.GetAttributeAsync<string>(ucpCustomer, "UcpCart.ExpiresAtUtc", 1, null!))
+                .ReturnsAsync(DateTime.UtcNow.AddHours(12).ToString("O", CultureInfo.InvariantCulture));
+            _shoppingCartServiceMock
+                .Setup(x => x.GetShoppingCartAsync(ucpCustomer, ShoppingCartType.ShoppingCart, 1, null, null, null))
+                .ReturnsAsync(new List<ShoppingCartItem> { ucpItem });
+            _workContextMock.Setup(x => x.GetCurrentCustomerAsync()).ReturnsAsync(visitor);
+            _shoppingCartServiceMock
+                .Setup(x => x.GetShoppingCartAsync(visitor, ShoppingCartType.ShoppingCart, 1, null, null, null))
+                .ReturnsAsync(new List<ShoppingCartItem>());
+            _productServiceMock.Setup(x => x.GetProductByIdAsync(101)).ReturnsAsync(product);
+            _shoppingCartServiceMock
+                .Setup(x => x.FindShoppingCartItemInTheCartAsync(It.IsAny<IList<ShoppingCartItem>>(), ShoppingCartType.ShoppingCart, product, string.Empty, 0m, null, null))
+                .ReturnsAsync((ShoppingCartItem)null!);
+
+            var result = await _controller.ContinueCart(cartId) as RedirectResult;
+
+            Assert.NotNull(result);
+            Assert.Equal("https://www.rosecottagecroft.co.uk/cart", result!.Url);
+            _shoppingCartServiceMock.Verify(
+                x => x.AddToCartAsync(visitor, product, ShoppingCartType.ShoppingCart, 1, null, 0m, null, null, 3, true, null),
+                Times.Once);
+        }
+
+        [Fact]
+        public async Task HandleNotFound_Returns404WithUcpErrorObject()
+        {
+            var result = await _controller.HandleNotFound("openapi.json") as ObjectResult;
+
+            Assert.NotNull(result);
+            Assert.Equal(StatusCodes.Status404NotFound, result!.StatusCode);
+            var error = Assert.IsType<UcpErrorResponse>(result.Value);
+            Assert.Equal("error", error.Ucp.Status);
+            Assert.Equal("not_found", error.Messages.Single().Code);
+        }
+
+        [Fact]
+        public void UcpApiController_HasRateLimitingAndIgnoreAntiforgeryAttributes()
         {
             var type = typeof(UcpApiController);
-            var attribute = type.GetCustomAttributes(typeof(Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute), true)
-                .Cast<Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute>()
-                .FirstOrDefault();
+            var rateLimit = type.GetCustomAttributes(typeof(EnableRateLimitingAttribute), true)
+                .Cast<EnableRateLimitingAttribute>()
+                .SingleOrDefault();
+            var ignoreAntiforgery = type.GetCustomAttributes(typeof(IgnoreAntiforgeryTokenAttribute), true)
+                .SingleOrDefault();
 
-            Assert.NotNull(attribute);
-            Assert.Equal("UcpAgentPolicy", attribute.PolicyName);
-        }
-        [Fact]
-        public async Task CheckInventory_ReturnsNotFound_WhenSkuDoesNotExist()
-        {
-            var request = new UcpInventoryRequest { Sku = "INVALID", Quantity = 1 };
-            _productServiceMock.Setup(x => x.GetProductBySkuAsync("INVALID")).ReturnsAsync((Product)null!);
-
-            var result = await _controller.CheckInventory(request) as NotFoundObjectResult;
-
-            Assert.NotNull(result);
-            dynamic data = result!.Value!;
-            Assert.Equal("SKU not found.", (string)data.GetType().GetProperty("error")!.GetValue(data, null)!);
+            Assert.NotNull(rateLimit);
+            Assert.Equal("UcpAgentPolicy", rateLimit!.PolicyName);
+            Assert.NotNull(ignoreAntiforgery);
         }
 
         [Fact]
-        public async Task AgentCheckout_ReturnsNotFound_WhenSkuDoesNotExist()
+        public void NewtonsoftJson_SerializesAndDeserializesSnakeCaseUcpContracts()
         {
-            var request = new Nop.Plugin.Misc.UniversalCommerce.Controllers.Ap2CheckoutRequest("INVALID", 1, "test@test.com", "TOKEN", new Nop.Plugin.Misc.UniversalCommerce.Controllers.Ap2Addr("A", "B", "C", "D", "E", "F"));
-            _productServiceMock.Setup(x => x.GetProductBySkuAsync("INVALID")).ReturnsAsync((Product)null!);
+            // Mirrors Nop.Web.Framework's AddNewtonsoftJson(DefaultContractResolver) setup
+            var settings = new JsonSerializerSettings { ContractResolver = new DefaultContractResolver() };
 
-            var result = await _controller.AgentCheckout(request) as NotFoundObjectResult;
+            const string incomingJson = """{"line_items":[{"item":{"id":"SKU-UK-1"},"quantity":2}],"context":{"address_country":"GB"}}""";
+            var parsed = JsonConvert.DeserializeObject<UcpCartRequest>(incomingJson, settings);
 
-            Assert.NotNull(result);
-            dynamic data = result!.Value!;
-            Assert.Equal("SKU invalid.", (string)data.GetType().GetProperty("error")!.GetValue(data, null)!);
-        }
+            Assert.NotNull(parsed);
+            Assert.Single(parsed!.LineItems!);
+            Assert.Equal("SKU-UK-1", parsed.LineItems![0].Item!.Id);
+            Assert.Equal(2, parsed.LineItems[0].Quantity);
+            Assert.Equal("GB", parsed.Context!.AddressCountry);
 
-        [Fact]
-        public async Task AgentCheckout_CreatesGuestCustomer_IfEmailNotFound()
-        {
-            var sku = "TEST-GUEST";
-            var request = new Nop.Plugin.Misc.UniversalCommerce.Controllers.Ap2CheckoutRequest(sku, 1, "guest@test.com", "TOKEN_XYZ", new Nop.Plugin.Misc.UniversalCommerce.Controllers.Ap2Addr("John", "Doe", "123", "City", "ZIP", "GB"));
-            var product = new Product { Sku = sku, Price = 10.00m };
-            var guestCustomer = new Customer { Id = 99 };
-            var country = new Country { Id = 1, TwoLetterIsoCode = "GB" };
+            var response = new UcpCartResponse
+            {
+                Ucp = new UcpEnvelope { Version = "2026-08-25" },
+                Id = "cart_123",
+                Currency = "GBP",
+                ContinueUrl = "https://www.rosecottagecroft.co.uk/ucp/cart/cart_123",
+                LineItems = new List<UcpCartLineItem>
+                {
+                    new()
+                    {
+                        Id = "li_1",
+                        Item = new UcpCartItem { Id = "SKU-UK-1", Title = "Item", Price = 1250 },
+                        Quantity = 2,
+                        Totals = new List<UcpTotal> { new() { Type = "total", Amount = 2500 } }
+                    }
+                },
+                Totals = new List<UcpTotal> { new() { Type = "total", Amount = 2500 } }
+            };
 
-            _productServiceMock.Setup(x => x.GetProductBySkuAsync(sku)).ReturnsAsync(product);
-            _customerServiceMock.Setup(x => x.GetCustomerByEmailAsync("guest@test.com")).ReturnsAsync((Customer)null!);
-            _customerServiceMock.Setup(x => x.InsertGuestCustomerAsync()).ReturnsAsync(guestCustomer);
-            _countryServiceMock.Setup(x => x.GetCountryByTwoLetterIsoCodeAsync("GB")).ReturnsAsync(country);
-
-            var placeOrderResult = new PlaceOrderResult { PlacedOrder = new Order { Id = 123 } };
-            _orderProcessingServiceMock.Setup(x => x.PlaceOrderAsync(It.IsAny<Nop.Services.Payments.ProcessPaymentRequest>())).ReturnsAsync(placeOrderResult);
-
-            var result = await _controller.AgentCheckout(request) as OkObjectResult;
-
-            Assert.NotNull(result);
-            _customerServiceMock.Verify(x => x.InsertGuestCustomerAsync(), Times.Once);
-            _customerServiceMock.Verify(x => x.UpdateCustomerAsync(guestCustomer), Times.Once);
-        }
-
-        [Fact]
-        public async Task AgentCheckout_ReturnsBadRequest_WhenOrderFails()
-        {
-            var sku = "TEST-FAIL";
-            var request = new Nop.Plugin.Misc.UniversalCommerce.Controllers.Ap2CheckoutRequest(sku, 1, "test@test.com", "TOKEN_XYZ", new Nop.Plugin.Misc.UniversalCommerce.Controllers.Ap2Addr("A", "B", "C", "D", "E", "F"));
-            var product = new Product { Sku = sku, Price = 10.00m };
-            var customer = new Customer { Id = 1, Email = "test@test.com" };
-
-            _productServiceMock.Setup(x => x.GetProductBySkuAsync(sku)).ReturnsAsync(product);
-            _customerServiceMock.Setup(x => x.GetCustomerByEmailAsync("test@test.com")).ReturnsAsync(customer);
-
-            var placeOrderResult = new PlaceOrderResult();
-            placeOrderResult.AddError("Payment declined");
-            _orderProcessingServiceMock.Setup(x => x.PlaceOrderAsync(It.IsAny<Nop.Services.Payments.ProcessPaymentRequest>())).ReturnsAsync(placeOrderResult);
-
-            var result = await _controller.AgentCheckout(request) as BadRequestObjectResult;
-
-            Assert.NotNull(result);
-            dynamic data = result!.Value!;
-            Assert.Equal("Order failed.", (string)data.GetType().GetProperty("error")!.GetValue(data, null)!);
+            var serialized = JsonConvert.SerializeObject(response, settings);
+            Assert.Contains("\"line_items\"", serialized);
+            Assert.Contains("\"continue_url\"", serialized);
+            Assert.DoesNotContain("\"LineItems\"", serialized);
+            Assert.DoesNotContain("\"messages\"", serialized);
         }
     }
 }
-
-

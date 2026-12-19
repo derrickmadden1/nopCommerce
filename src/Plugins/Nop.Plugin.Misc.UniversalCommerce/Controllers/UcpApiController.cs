@@ -1,473 +1,984 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Nop.Core;
 using Nop.Core.Domain.Catalog;
+using Nop.Core.Domain.Customers;
+using Nop.Core.Domain.Directory;
 using Nop.Core.Domain.Orders;
-using Nop.Core.Domain.Shipping;
-using Nop.Core.Infrastructure;
+using Nop.Core.Domain.Seo;
+using Nop.Core.Domain.Stores;
 using Nop.Plugin.Misc.UniversalCommerce.Domain;
 using Nop.Plugin.Misc.UniversalCommerce.Extensions;
 using Nop.Plugin.Misc.UniversalCommerce.Models;
 using Nop.Services.Catalog;
+using Nop.Services.Common;
 using Nop.Services.Customers;
 using Nop.Services.Directory;
 using Nop.Services.Logging;
 using Nop.Services.Orders;
-using Nop.Services.Payments;
-using Nop.Services.Seo;
-using Nop.Services.Shipping;
+using Nop.Services.Tax;
 using Nop.Web.Framework.Controllers;
 
 namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
 {
-    [EnableRateLimiting("UcpAgentPolicy")] // Enforces limits across all endpoint routes inside this controller
-    [IgnoreAntiforgeryToken] // Required because external API callers will not have a valid CSRF token
+    [EnableRateLimiting("UcpAgentPolicy")]
+    [IgnoreAntiforgeryToken]
     public class UcpApiController : BasePluginController
     {
+        public const string ShoppingServiceName = "dev.ucp.shopping";
+        public const string CartCapabilityName = "dev.ucp.shopping.cart";
+
+        private const string CartIdPrefix = "cart_";
+        private const string UcpCartStatusAttributeKey = "UcpCart.Status";
+        private const string UcpCartExpiresAtAttributeKey = "UcpCart.ExpiresAtUtc";
+        private const string CartStatusActive = "active";
+        private const string CartStatusCanceled = "canceled";
+
         private readonly IProductService _productService;
+        private readonly IProductAttributeService _productAttributeService;
+        private readonly IProductAttributeParser _productAttributeParser;
         private readonly ICustomerService _customerService;
         private readonly IShoppingCartService _shoppingCartService;
-        private readonly IOrderProcessingService _orderProcessingService;
-        private readonly IOrderService _orderService;
-        private readonly IShipmentService _shipmentService;
-        private readonly ICountryService _countryService;
+        private readonly IOrderTotalCalculationService _orderTotalCalculationService;
+        private readonly ITaxService _taxService;
+        private readonly ICurrencyService _currencyService;
+        private readonly CurrencySettings _currencySettings;
+        private readonly IGenericAttributeService _genericAttributeService;
         private readonly IStoreContext _storeContext;
-        private readonly IUrlRecordService _urlRecordService;
-        private readonly ILogger _logger; // Native nopCommerce Logger service reference
-
+        private readonly IWorkContext _workContext;
+        private readonly SeoSettings _seoSettings;
+        private readonly ILogger _logger;
         private readonly UcpSettings _ucpSettings;
 
         public UcpApiController(
             IProductService productService,
+            IProductAttributeService productAttributeService,
+            IProductAttributeParser productAttributeParser,
             ICustomerService customerService,
             IShoppingCartService shoppingCartService,
-            IOrderProcessingService orderProcessingService,
-            IOrderService orderService,
-            IShipmentService shipmentService,
-            ICountryService countryService,
+            IOrderTotalCalculationService orderTotalCalculationService,
+            ITaxService taxService,
+            ICurrencyService currencyService,
+            CurrencySettings currencySettings,
+            IGenericAttributeService genericAttributeService,
             IStoreContext storeContext,
-            IUrlRecordService urlRecordService,
+            IWorkContext workContext,
+            SeoSettings seoSettings,
             ILogger logger,
             UcpSettings ucpSettings)
         {
             _productService = productService;
+            _productAttributeService = productAttributeService;
+            _productAttributeParser = productAttributeParser;
             _customerService = customerService;
             _shoppingCartService = shoppingCartService;
-            _orderProcessingService = orderProcessingService;
-            _orderService = orderService;
-            _shipmentService = shipmentService;
-            _countryService = countryService;
+            _orderTotalCalculationService = orderTotalCalculationService;
+            _taxService = taxService;
+            _currencyService = currencyService;
+            _currencySettings = currencySettings;
+            _genericAttributeService = genericAttributeService;
             _storeContext = storeContext;
-            _urlRecordService = urlRecordService;
+            _workContext = workContext;
+            _seoSettings = seoSettings;
             _logger = logger;
             _ucpSettings = ucpSettings;
         }
 
+        #region Discovery Profile (/.well-known/ucp)
+
         [HttpGet]
-        public IActionResult GetManifest()
+        public async Task<IActionResult> GetManifest()
         {
-            // Verify if your business has toggled agentic traffic off
+            var version = _ucpSettings.GetEffectiveProtocolVersion();
+            var origin = await GetCanonicalOriginAsync();
+
             if (!_ucpSettings.Enabled)
             {
-                return NotFound(new { error = "Agentic Commerce endpoints are currently disabled." });
+                return BuildUcpErrorResult(
+                    StatusCodes.Status404NotFound,
+                    version,
+                    code: "not_found",
+                    content: "Universal Commerce Protocol endpoints are currently disabled.",
+                    severity: "unrecoverable",
+                    continueUrl: origin);
             }
 
             var manifest = new Dictionary<string, object>
             {
                 ["ucp"] = new Dictionary<string, object>
                 {
-                    ["version"] = "2026-04-08",
+                    ["version"] = version,
                     ["services"] = new Dictionary<string, object>
                     {
-                        ["dev.ucp.shopping"] = new[]
+                        [ShoppingServiceName] = new[]
                         {
                             new Dictionary<string, object>
                             {
-                                ["version"] = "2026-04-08",
-                                ["spec"] = "https://ucp.dev/specification/shopping/",
+                                ["version"] = version,
+                                ["spec"] = $"https://ucp.dev/{version}/specification/overview",
                                 ["transport"] = "rest",
-                                ["endpoint"] = "https://rosecottagecroft.co.uk/api/ucp/v1",
-                                ["schema"] = "https://rosecottagecroft.co.uk/api/ucp/openapi.json"
+                                ["schema"] = $"https://ucp.dev/{version}/services/shopping/rest.openapi.json",
+                                ["endpoint"] = $"{origin}/api/ucp/v1"
                             }
                         }
                     },
                     ["capabilities"] = new Dictionary<string, object>
                     {
-                        ["dev.ucp.shopping.checkout"] = new[]
+                        [CartCapabilityName] = new[]
                         {
                             new Dictionary<string, object>
                             {
-                                ["version"] = "2026-04-08",
-                                ["spec"] = "https://ucp.dev/specification/shopping/checkout/",
-                                ["schema"] = "https://ucp.dev/schemas/shopping/checkout.json"
-                            }
-                        },
-                        ["dev.ucp.shopping.catalog_search"] = new[]
-                        {
-                            new Dictionary<string, object>
-                            {
-                                ["version"] = "2026-04-08",
-                                ["spec"] = "https://ucp.dev/specification/shopping/catalog_search/",
-                                ["schema"] = "https://ucp.dev/schemas/shopping/catalog_search.json"
-                            }
-                        },
-                        ["dev.ucp.shopping.cart"] = new[]
-                        {
-                            new Dictionary<string, object>
-                            {
-                                ["version"] = "2026-04-08",
-                                ["spec"] = "https://ucp.dev/specification/shopping/cart/",
-                                ["schema"] = "https://ucp.dev/schemas/shopping/cart.json"
-                            }
-                        },
-                        ["dev.ucp.shopping.order_management"] = new[]
-                        {
-                            new Dictionary<string, object>
-                            {
-                                ["version"] = "2026-04-08",
-                                ["spec"] = "https://ucp.dev/specification/shopping/order_management/",
-                                ["status_endpoint"] = "https://rosecottagecroft.co.uk/api/ucp/v1/orders/{orderId}?email={email}",
-                                ["cancel_endpoint"] = "https://rosecottagecroft.co.uk/api/ucp/v1/orders/{orderId}/cancel"
+                                ["version"] = version,
+                                ["spec"] = $"https://ucp.dev/{version}/specification/shopping/cart",
+                                ["schema"] = $"https://ucp.dev/{version}/schemas/shopping/cart.json"
                             }
                         }
-                    },
-                    ["payment_handlers"] = new Dictionary<string, object>
-                    {
-                        ["com.example.processor"] = new[]
-                        {
-                            new Dictionary<string, object>
-                            {
-                                ["id"] = "processor-1",
-                                ["version"] = "2026-04-08",
-                                ["spec"] = "https://example.com/ucp/handler",
-                                ["schema"] = "https://example.com/ucp/handler/schema.json",
-                                ["config"] = new Dictionary<string, object>
-                                {
-                                    ["merchant_id"] = "example-merchant-id"
-                                }
-                            }
-                        }
-                    }
-                },
-                ["signing_keys"] = new[]
-                {
-                    new Dictionary<string, object>
-                    {
-                        ["kid"] = "key-1",
-                        ["kty"] = "OKP",
-                        ["crv"] = "Ed25519",
-                        ["x"] = "11qYAYbkContentSignalVerificationPlaceholderKey"
                     }
                 }
             };
 
             Response.Headers["Access-Control-Allow-Origin"] = "*";
-            Response.Headers["Cache-Control"] = "public, max-age=86400";
+            Response.Headers["Cache-Control"] = "public, max-age=3600";
 
             return Json(manifest);
         }
 
+        #endregion
+
+        #region Cart Capability REST Endpoints (dev.ucp.shopping.cart)
+
         [HttpPost]
-        [Route("api/ucp/inventory")]
-        public async Task<IActionResult> CheckInventory([FromBody] UcpInventoryRequest request)
+        [Route("api/ucp/v1/carts")]
+        public async Task<IActionResult> CreateCart([FromBody] UcpCartRequest? request)
         {
-            var product = await _productService.GetProductBySkuAsync(request.Sku);
-            if (product == null)
+            EchoUcpHeaders();
+            var version = _ucpSettings.GetEffectiveProtocolVersion();
+            var origin = await GetCanonicalOriginAsync();
+
+            if (!_ucpSettings.Enabled)
             {
-                return NotFound(new { error = "SKU not found.", available = false, reason = "SKU not found." });
+                return BuildUcpErrorResult(
+                    StatusCodes.Status404NotFound,
+                    version,
+                    code: "not_found",
+                    content: "Universal Commerce Protocol endpoints are currently disabled.",
+                    severity: "unrecoverable",
+                    continueUrl: origin);
             }
 
-            bool isAvailable = product.Published && (product.ManageInventoryMethod == ManageInventoryMethod.DontManageStock || product.StockQuantity >= request.Quantity);
+            var validationError = ValidateCartRequest(request, version, origin);
+            if (validationError != null)
+                return validationError;
 
-            // Evaluate identical delivery rules on inquiry
-            decimal subTotal = product.Price * request.Quantity;
-            decimal expectedShipping = subTotal >= 40.00m ? 0.00m : 3.85m;
+            var store = await _storeContext.GetCurrentStoreAsync();
+            var storeId = store?.Id ?? 0;
 
-            return Json(new
+            var (resolvedItems, messages) = await ResolveRequestedLineItemsAsync(request!.LineItems!);
+
+            // Per UCP 2026-08-25: if no requested items can be fulfilled (e.g. out_of_stock / not_found),
+            // return HTTP 200 OK with ucp.status = "error", canonical messages, and fallback continue_url.
+            if (resolvedItems.Count == 0)
             {
-                sku = product.Sku,
-                available = isAvailable,
-                price = product.Price,
-                currency = "GBP",
-                shipping_options = new[] {
-                    new {
-                        id = expectedShipping == 0.00m ? "free_shipping" : "standard_shipping",
-                        label = expectedShipping == 0.00m ? "Free Delivery" : "Standard Delivery",
-                        cost = expectedShipping
-                    }
+                return Ok(new UcpErrorResponse
+                {
+                    Ucp = BuildUcpEnvelope(version, status: "error"),
+                    Messages = messages,
+                    ContinueUrl = $"{origin}/"
+                });
+            }
+
+            var cartCustomer = await _customerService.InsertGuestCustomerAsync();
+            if (!string.IsNullOrWhiteSpace(request.Buyer?.Email))
+            {
+                cartCustomer.Email = request.Buyer.Email.Trim();
+                await _customerService.UpdateCustomerAsync(cartCustomer);
+            }
+
+            var addWarnings = await PopulateCustomerCartAsync(cartCustomer, storeId, resolvedItems);
+            messages.AddRange(addWarnings);
+
+            var expiresAtUtc = DateTime.UtcNow.AddHours(_ucpSettings.CartExpirationHours > 0 ? _ucpSettings.CartExpirationHours : 24);
+            await _genericAttributeService.SaveAttributeAsync(cartCustomer, UcpCartStatusAttributeKey, CartStatusActive, storeId);
+            await _genericAttributeService.SaveAttributeAsync(cartCustomer, UcpCartExpiresAtAttributeKey, expiresAtUtc.ToString("O"), storeId);
+
+            var cartId = FormatCartId(cartCustomer.CustomerGuid);
+            var response = await BuildCartResponseAsync(cartCustomer, cartId, storeId, version, origin, expiresAtUtc, messages);
+
+            await _logger.LogAgentActivityAsync(
+                activityType: "CartCreated",
+                sku: string.Join(",", resolvedItems.Select(x => x.Sku)),
+                message: $"Created UCP cart {cartId} with {resolvedItems.Count} line item(s).",
+                customer: cartCustomer);
+
+            Response.Headers["Location"] = $"{origin}/api/ucp/v1/carts/{cartId}";
+            return StatusCode(StatusCodes.Status201Created, response);
+        }
+
+        [HttpGet]
+        [Route("api/ucp/v1/carts/{id}")]
+        public async Task<IActionResult> GetCart(string id)
+        {
+            EchoUcpHeaders();
+            var version = _ucpSettings.GetEffectiveProtocolVersion();
+            var origin = await GetCanonicalOriginAsync();
+
+            if (!_ucpSettings.Enabled)
+            {
+                return BuildUcpErrorResult(
+                    StatusCodes.Status404NotFound,
+                    version,
+                    code: "not_found",
+                    content: "Universal Commerce Protocol endpoints are currently disabled.",
+                    severity: "unrecoverable",
+                    continueUrl: origin);
+            }
+
+            var store = await _storeContext.GetCurrentStoreAsync();
+            var storeId = store?.Id ?? 0;
+
+            var (cartCustomer, expiresAtUtc, lookupError) = await LoadActiveUcpCartAsync(id, storeId, version, origin);
+            if (lookupError != null)
+                return lookupError;
+
+            var response = await BuildCartResponseAsync(cartCustomer!, id, storeId, version, origin, expiresAtUtc, messages: null);
+            return Ok(response);
+        }
+
+        [HttpPut]
+        [Route("api/ucp/v1/carts/{id}")]
+        public async Task<IActionResult> UpdateCart(string id, [FromBody] UcpCartRequest? request)
+        {
+            EchoUcpHeaders();
+            var version = _ucpSettings.GetEffectiveProtocolVersion();
+            var origin = await GetCanonicalOriginAsync();
+
+            if (!_ucpSettings.Enabled)
+            {
+                return BuildUcpErrorResult(
+                    StatusCodes.Status404NotFound,
+                    version,
+                    code: "not_found",
+                    content: "Universal Commerce Protocol endpoints are currently disabled.",
+                    severity: "unrecoverable",
+                    continueUrl: origin);
+            }
+
+            var validationError = ValidateCartRequest(request, version, origin);
+            if (validationError != null)
+                return validationError;
+
+            var store = await _storeContext.GetCurrentStoreAsync();
+            var storeId = store?.Id ?? 0;
+
+            var (cartCustomer, _, lookupError) = await LoadActiveUcpCartAsync(id, storeId, version, origin);
+            if (lookupError != null)
+                return lookupError;
+
+            var (resolvedItems, messages) = await ResolveRequestedLineItemsAsync(request!.LineItems!);
+            if (resolvedItems.Count == 0)
+            {
+                return Ok(new UcpErrorResponse
+                {
+                    Ucp = BuildUcpEnvelope(version, status: "error"),
+                    Messages = messages,
+                    ContinueUrl = $"{origin}/ucp/cart/{id}"
+                });
+            }
+
+            // Full replacement of cart line items per UCP PUT /carts/{id}
+            var existingItems = await _shoppingCartService.GetShoppingCartAsync(cartCustomer!, ShoppingCartType.ShoppingCart, storeId);
+            foreach (var existing in existingItems)
+            {
+                await _shoppingCartService.DeleteShoppingCartItemAsync(existing, resetCheckoutData: false);
+            }
+
+            var addWarnings = await PopulateCustomerCartAsync(cartCustomer!, storeId, resolvedItems);
+            messages.AddRange(addWarnings);
+
+            var expiresAtUtc = DateTime.UtcNow.AddHours(_ucpSettings.CartExpirationHours > 0 ? _ucpSettings.CartExpirationHours : 24);
+            await _genericAttributeService.SaveAttributeAsync(cartCustomer!, UcpCartExpiresAtAttributeKey, expiresAtUtc.ToString("O"), storeId);
+
+            var response = await BuildCartResponseAsync(cartCustomer!, id, storeId, version, origin, expiresAtUtc, messages);
+
+            await _logger.LogAgentActivityAsync(
+                activityType: "CartUpdated",
+                sku: string.Join(",", resolvedItems.Select(x => x.Sku)),
+                message: $"Updated UCP cart {id} with {resolvedItems.Count} line item(s).",
+                customer: cartCustomer);
+
+            return Ok(response);
+        }
+
+        [HttpPost]
+        [Route("api/ucp/v1/carts/{id}/cancel")]
+        public async Task<IActionResult> CancelCart(string id)
+        {
+            EchoUcpHeaders();
+            var version = _ucpSettings.GetEffectiveProtocolVersion();
+            var origin = await GetCanonicalOriginAsync();
+
+            if (!_ucpSettings.Enabled)
+            {
+                return BuildUcpErrorResult(
+                    StatusCodes.Status404NotFound,
+                    version,
+                    code: "not_found",
+                    content: "Universal Commerce Protocol endpoints are currently disabled.",
+                    severity: "unrecoverable",
+                    continueUrl: origin);
+            }
+
+            var store = await _storeContext.GetCurrentStoreAsync();
+            var storeId = store?.Id ?? 0;
+
+            var (cartCustomer, _, lookupError) = await LoadActiveUcpCartAsync(id, storeId, version, origin);
+            if (lookupError != null)
+                return lookupError;
+
+            var existingItems = await _shoppingCartService.GetShoppingCartAsync(cartCustomer!, ShoppingCartType.ShoppingCart, storeId);
+            foreach (var existing in existingItems)
+            {
+                await _shoppingCartService.DeleteShoppingCartItemAsync(existing, resetCheckoutData: false);
+            }
+
+            await _genericAttributeService.SaveAttributeAsync(cartCustomer!, UcpCartStatusAttributeKey, CartStatusCanceled, storeId);
+
+            await _logger.LogAgentActivityAsync(
+                activityType: "CartCanceled",
+                sku: "N/A",
+                message: $"Canceled UCP cart {id}.",
+                customer: cartCustomer);
+
+            var currency = await GetStoreCurrencyCodeAsync();
+            return Ok(new UcpCartResponse
+            {
+                Ucp = BuildUcpEnvelope(version),
+                Id = id,
+                Status = CartStatusCanceled,
+                LineItems = new List<UcpCartLineItem>(),
+                Currency = currency,
+                Totals = new List<UcpTotal>
+                {
+                    new() { Type = "subtotal", Amount = 0 },
+                    new() { Type = "total", Amount = 0 }
                 }
             });
         }
 
-        public class UcpCatalogSearchRequest
-        {
-            public string Query { get; set; } = string.Empty;
-        }
+        #endregion
 
-        [HttpPost]
-        [Route("api/ucp/v1/catalog/search")]
-        public async Task<IActionResult> CatalogSearch([FromBody] UcpCatalogSearchRequest request, [FromQuery] int pageIndex = 0, [FromQuery] int pageSize = 50)
-        {
-            return await GetCatalogInternal(pageIndex, pageSize, request?.Query ?? string.Empty);
-        }
+        #region Storefront Cart Handoff (continue_url)
 
         [HttpGet]
-        [Route("api/ucp/v1/products")]
-        public async Task<IActionResult> ProductsGet([FromQuery] string? search = null, [FromQuery] int pageIndex = 0, [FromQuery] int pageSize = 50)
+        public async Task<IActionResult> ContinueCart(string id)
         {
-            return await GetCatalogInternal(pageIndex, pageSize, search ?? string.Empty);
-        }
+            var origin = await GetCanonicalOriginAsync();
 
-        private async Task<IActionResult> GetCatalogInternal(int pageIndex, int pageSize, string keywords)
-        {
+            if (!_ucpSettings.Enabled || !TryParseCartId(id, out var customerGuid))
+                return Redirect($"{origin}/cart");
+
             var store = await _storeContext.GetCurrentStoreAsync();
-            var productsPage = await _productService.SearchProductsAsync(
-                pageIndex: pageIndex,
-                pageSize: pageSize,
-                keywords: keywords,
-                storeId: store.Id,
-                visibleIndividuallyOnly: true
-            );
+            var storeId = store?.Id ?? 0;
 
-            var items = new List<UcpCatalogItem>();
-            foreach (var product in productsPage)
+            var ucpCustomer = await _customerService.GetCustomerByGuidAsync(customerGuid);
+            if (ucpCustomer == null)
+                return Redirect($"{origin}/cart");
+
+            var status = await _genericAttributeService.GetAttributeAsync<string>(ucpCustomer, UcpCartStatusAttributeKey, storeId);
+            var expiresRaw = await _genericAttributeService.GetAttributeAsync<string>(ucpCustomer, UcpCartExpiresAtAttributeKey, storeId);
+
+            if (!string.Equals(status, CartStatusActive, StringComparison.OrdinalIgnoreCase) || IsExpired(expiresRaw))
+                return Redirect($"{origin}/cart");
+
+            var ucpItems = await _shoppingCartService.GetShoppingCartAsync(ucpCustomer, ShoppingCartType.ShoppingCart, storeId);
+            if (ucpItems.Count == 0)
+                return Redirect($"{origin}/cart");
+
+            var visitor = await _workContext.GetCurrentCustomerAsync();
+            if (visitor != null && visitor.Id != ucpCustomer.Id)
             {
-                var slug = await _urlRecordService.GetSeNameAsync(product);
+                var visitorCart = await _shoppingCartService.GetShoppingCartAsync(visitor, ShoppingCartType.ShoppingCart, storeId);
 
-                items.Add(new UcpCatalogItem
+                foreach (var item in ucpItems)
                 {
-                    Sku = product.Sku,
-                    Name = product.Name,
-                    Description = product.ShortDescription,
-                    Price = product.Price,
-                    Currency = "GBP",
-                    InStock = product.StockQuantity > 0,
-                    UrlSlug = slug
-                });
+                    var product = await _productService.GetProductByIdAsync(item.ProductId);
+                    if (product == null || product.Deleted || !product.Published)
+                        continue;
+
+                    // Keep handoff idempotent across double-clicks / browser refreshes
+                    var alreadyInCart = await _shoppingCartService.FindShoppingCartItemInTheCartAsync(
+                        visitorCart,
+                        ShoppingCartType.ShoppingCart,
+                        product,
+                        item.AttributesXml ?? string.Empty);
+
+                    if (alreadyInCart == null)
+                    {
+                        await _shoppingCartService.AddToCartAsync(
+                            customer: visitor,
+                            product: product,
+                            shoppingCartType: ShoppingCartType.ShoppingCart,
+                            storeId: storeId,
+                            attributesXml: item.AttributesXml,
+                            quantity: item.Quantity,
+                            addRequiredProducts: true);
+                    }
+                }
             }
 
-            var response = new UcpCatalogResponse
-            {
-                TotalItems = productsPage.TotalCount,
-                PageIndex = productsPage.PageIndex,
-                HasNextPage = productsPage.HasNextPage,
-                Products = items
-            };
-
-            return Json(response);
-        }
-
-        [HttpPost]
-        [Route("api/ucp/checkout")]
-        public async Task<IActionResult> AgentCheckout([FromBody] Ap2CheckoutRequest request)
-        {
-            // Log the initial checkout intent step
-            await _logger.LogAgentActivityAsync("CheckoutIntent", request.Sku, $"Agent initiated a transaction request for user {request.Email}");
-
-            var product = await _productService.GetProductBySkuAsync(request.Sku);
-            if (product == null)
-            {
-                await _logger.LogAgentActivityAsync("CheckoutFailed", request.Sku, $"Transaction rejected: SKU does not exist.");
-                return NotFound(new { error = "SKU invalid." });
-            }
-
-            if (string.IsNullOrEmpty(request.PaymentToken))
-                return BadRequest(new { error = "AP2 token required." });
-
-            // Enforce your precise £3.85 / Free if >= £40 business rule
-            decimal subTotal = product.Price * request.Quantity;
-            decimal shippingCost = subTotal >= 40.00m ? 0.00m : 3.85m;
-            decimal totalCost = subTotal + shippingCost;
-
-            var customer = await _customerService.GetCustomerByEmailAsync(request.Email);
-            if (customer == null)
-            {
-                customer = await _customerService.InsertGuestCustomerAsync();
-                customer.Email = request.Email;
-                await _customerService.UpdateCustomerAsync(customer);
-            }
-
-            var country = await _countryService.GetCountryByTwoLetterIsoCodeAsync(request.ShippingAddress.CountryTwoLetterIsoCode);
-            var address = new Nop.Core.Domain.Common.Address
-            {
-                FirstName = request.ShippingAddress.FirstName,
-                LastName = request.ShippingAddress.LastName,
-                Address1 = request.ShippingAddress.Address1,
-                City = request.ShippingAddress.City,
-                ZipPostalCode = request.ShippingAddress.ZipPostalCode,
-                CountryId = country?.Id ?? 0,
-                CreatedOnUtc = DateTime.UtcNow
-            };
-            customer.BillingAddressId = address.Id;
-            customer.ShippingAddressId = address.Id;
-
-            await _shoppingCartService.AddToCartAsync(customer, product, ShoppingCartType.ShoppingCart, 1, quantity: request.Quantity);
-
-            var processPaymentRequest = new ProcessPaymentRequest
-            {
-                OrderGuid = Guid.NewGuid(),
-                CustomerId = customer.Id,
-                PaymentMethodSystemName = "Payments.AgentUniversal",
-                OrderTotal = totalCost
-            };
-            processPaymentRequest.CustomValues["Ap2Token"] = request.PaymentToken;
-            processPaymentRequest.CustomValues["TargetSku"] = request.Sku;
-
-            var placeOrderResult = await _orderProcessingService.PlaceOrderAsync(processPaymentRequest);
-
-            if (placeOrderResult.Success)
-            {
-                var order = placeOrderResult.PlacedOrder;
-                order.OrderShippingInclTax = shippingCost;
-                order.OrderShippingExclTax = shippingCost;
-                order.ShippingMethod = shippingCost == 0.00m ? "Free Shipping" : "Standard Shipping";
-
-                // Log the final checkout success milestone along with customer details
-                await _logger.LogAgentActivityAsync(
-                    activityType: "CheckoutSuccess",
-                    sku: request.Sku,
-                    message: $"Order #{order.Id} placed successfully via AP2 handshake.",
-                    customer: customer
-                );
-
-                return Ok(new { success = true, order_id = order.Id, charged = totalCost });
-            }
-
-            // Log any errors that caused the transaction to fail
-            string errorsList = string.Join(" | ", placeOrderResult.Errors);
-            await _logger.LogAgentActivityAsync("CheckoutFailed", request.Sku, $"Order placement failed with errors: {errorsList}", customer);
-
-            return BadRequest(new { error = "Order failed.", details = placeOrderResult.Errors });
-        }
-
-        #region Post-Purchase Order Status & Cancellation Endpoints
-
-        [HttpGet]
-        [Route("api/ucp/v1/orders/{orderId:int}")]
-        public async Task<IActionResult> GetOrderStatus(int orderId, [FromQuery] string email)
-        {
-            if (string.IsNullOrWhiteSpace(email))
-            {
-                return BadRequest(new { error = "The 'email' query parameter is required for order verification." });
-            }
-
-            var order = await _orderService.GetOrderByIdAsync(orderId);
-            if (order == null)
-            {
-                return NotFound(new { error = $"Order #{orderId} not found." });
-            }
-
-            var customer = await _customerService.GetCustomerByIdAsync(order.CustomerId);
-            if (customer == null || string.IsNullOrWhiteSpace(customer.Email) ||
-                !customer.Email.Equals(email.Trim(), StringComparison.OrdinalIgnoreCase))
-            {
-                return Unauthorized(new { error = "Email verification failed for this order." });
-            }
-
-            var shipments = await _shipmentService.GetShipmentsByOrderIdAsync(order.Id);
-            var shipmentList = shipments.Select(s => new
-            {
-                shipment_id = s.Id,
-                tracking_number = s.TrackingNumber,
-                shipped_date_utc = s.ShippedDateUtc,
-                delivery_date_utc = s.DeliveryDateUtc,
-                tracking_url = !string.IsNullOrWhiteSpace(s.TrackingNumber) 
-                    ? $"https://www.royalmail.com/track-your-item#/tracking-results/{s.TrackingNumber}"
-                    : null
-            }).ToList();
-
-            var orderItems = await _orderService.GetOrderItemsAsync(order.Id);
-            var itemsList = new List<object>();
-            foreach (var item in orderItems)
-            {
-                var product = await _productService.GetProductByIdAsync(item.ProductId);
-                itemsList.Add(new
-                {
-                    sku = product?.Sku ?? "N/A",
-                    name = product?.Name ?? "Item",
-                    quantity = item.Quantity,
-                    unit_price = item.UnitPriceInclTax,
-                    total_price = item.PriceInclTax
-                });
-            }
-
-            return Ok(new
-            {
-                order_id = order.Id,
-                order_guid = order.OrderGuid,
-                status = order.OrderStatus.ToString(),
-                payment_status = order.PaymentStatus.ToString(),
-                shipping_status = order.ShippingStatus.ToString(),
-                shipping_method = order.ShippingMethod,
-                order_total = order.OrderTotal,
-                currency = "GBP",
-                created_on_utc = order.CreatedOnUtc,
-                items = itemsList,
-                shipments = shipmentList
-            });
-        }
-
-        [HttpPost]
-        [Route("api/ucp/v1/orders/{orderId:int}/cancel")]
-        public async Task<IActionResult> CancelOrder(int orderId, [FromBody] UcpCancelOrderRequest request)
-        {
-            if (request == null || string.IsNullOrWhiteSpace(request.Email))
-            {
-                return BadRequest(new { error = "The 'email' field is required for order cancellation." });
-            }
-
-            var order = await _orderService.GetOrderByIdAsync(orderId);
-            if (order == null)
-            {
-                return NotFound(new { error = $"Order #{orderId} not found." });
-            }
-
-            var customer = await _customerService.GetCustomerByIdAsync(order.CustomerId);
-            if (customer == null || string.IsNullOrWhiteSpace(customer.Email) ||
-                !customer.Email.Equals(request.Email.Trim(), StringComparison.OrdinalIgnoreCase))
-            {
-                return Unauthorized(new { error = "Email verification failed for this order." });
-            }
-
-            if (!_orderProcessingService.CanCancelOrder(order))
-            {
-                return BadRequest(new
-                {
-                    error = "Order cannot be cancelled in its current state.",
-                    order_status = order.OrderStatus.ToString(),
-                    shipping_status = order.ShippingStatus.ToString(),
-                    detail = order.ShippingStatus == ShippingStatus.Shipped 
-                        ? "Order has already shipped and must be handled via the returns process upon delivery." 
-                        : "Order status does not permit cancellation."
-                });
-            }
-
-            await _orderProcessingService.CancelOrderAsync(order, notifyCustomer: true);
-
-            await _logger.LogAgentActivityAsync(
-                activityType: "OrderCancelled",
-                sku: "N/A",
-                message: $"Order #{order.Id} cancelled by agent. Reason: {request.Reason ?? "Not specified"}",
-                customer: customer
-            );
-
-            return Ok(new
-            {
-                success = true,
-                order_id = order.Id,
-                status = OrderStatus.Cancelled.ToString(),
-                message = $"Order #{order.Id} was cancelled successfully."
-            });
+            return Redirect($"{origin}/cart");
         }
 
         #endregion
-    }
 
-    public record Ap2CheckoutRequest(string Sku, int Quantity, string Email, string PaymentToken, Ap2Addr ShippingAddress);
-    public record Ap2Addr(string FirstName, string LastName, string Address1, string City, string ZipPostalCode, string CountryTwoLetterIsoCode);
-    public record UcpCancelOrderRequest(string Email, string? Reason);
+        #region Catch-All UCP 404 Handler
+
+        /// <summary>
+        /// Ensures any unmatched request under /api/ucp/* returns a structured UCP 404 JSON error
+        /// instead of falling through to nopCommerce's UsePageNotFound / CommonController antiforgery check (bare 400).
+        /// </summary>
+        [AcceptVerbs("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")]
+        [Route("api/ucp/{**slug}", Order = int.MaxValue)]
+        public async Task<IActionResult> HandleNotFound(string? slug)
+        {
+            EchoUcpHeaders();
+            var version = _ucpSettings.GetEffectiveProtocolVersion();
+            var origin = await GetCanonicalOriginAsync();
+
+            return BuildUcpErrorResult(
+                StatusCodes.Status404NotFound,
+                version,
+                code: "not_found",
+                content: $"UCP endpoint '/api/ucp/{slug}' does not exist.",
+                severity: "unrecoverable",
+                continueUrl: $"{origin}/");
+        }
+
+        #endregion
+
+        #region Helpers
+
+        private IActionResult? ValidateCartRequest(UcpCartRequest? request, string version, string origin)
+        {
+            if (!ModelState.IsValid || request == null)
+            {
+                return BuildUcpErrorResult(
+                    StatusCodes.Status400BadRequest,
+                    version,
+                    code: "invalid_request",
+                    content: "Request body must be valid JSON conforming to the UCP cart schema.",
+                    severity: "recoverable",
+                    path: "$",
+                    continueUrl: $"{origin}/cart");
+            }
+
+            if (request.LineItems == null || request.LineItems.Count == 0)
+            {
+                return BuildUcpErrorResult(
+                    StatusCodes.Status400BadRequest,
+                    version,
+                    code: "invalid_request",
+                    content: "At least one line item is required in 'line_items'.",
+                    severity: "recoverable",
+                    path: "$.line_items",
+                    continueUrl: $"{origin}/cart");
+            }
+
+            for (var i = 0; i < request.LineItems.Count; i++)
+            {
+                var li = request.LineItems[i];
+                if (li == null || li.Item == null || string.IsNullOrWhiteSpace(li.Item.Id))
+                {
+                    return BuildUcpErrorResult(
+                        StatusCodes.Status400BadRequest,
+                        version,
+                        code: "invalid_request",
+                        content: $"Line item at index {i} is missing a valid 'item.id'.",
+                        severity: "recoverable",
+                        path: $"$.line_items[{i}].item.id",
+                        continueUrl: $"{origin}/cart");
+                }
+
+                if (li.Quantity <= 0)
+                {
+                    return BuildUcpErrorResult(
+                        StatusCodes.Status400BadRequest,
+                        version,
+                        code: "invalid_request",
+                        content: $"Line item at index {i} must have a quantity greater than zero.",
+                        severity: "recoverable",
+                        path: $"$.line_items[{i}].quantity",
+                        continueUrl: $"{origin}/cart");
+                }
+            }
+
+            return null;
+        }
+
+        private async Task<(List<ResolvedCartLine> Resolved, List<UcpMessage> Messages)> ResolveRequestedLineItemsAsync(
+            IList<UcpCartLineItemInput> requestedItems)
+        {
+            var resolved = new List<ResolvedCartLine>();
+            var messages = new List<UcpMessage>();
+
+            for (var i = 0; i < requestedItems.Count; i++)
+            {
+                var input = requestedItems[i];
+                var itemId = input.Item!.Id!.Trim();
+                var path = $"$.line_items[{i}]";
+
+                Product? product = await _productService.GetProductBySkuAsync(itemId);
+                ProductAttributeCombination? combination = null;
+
+                if (product == null)
+                {
+                    combination = await _productAttributeService.GetProductAttributeCombinationBySkuAsync(itemId);
+                    if (combination != null)
+                        product = await _productService.GetProductByIdAsync(combination.ProductId);
+                }
+
+                if (product == null || product.Deleted || !product.Published || product.DisableBuyButton)
+                {
+                    messages.Add(new UcpMessage
+                    {
+                        Type = "error",
+                        Code = "not_found",
+                        Path = path,
+                        Content = $"Item '{itemId}' is not available.",
+                        Severity = "unrecoverable"
+                    });
+                    continue;
+                }
+
+                if (!IsStockAvailable(product, combination, input.Quantity))
+                {
+                    messages.Add(new UcpMessage
+                    {
+                        Type = "error",
+                        Code = "out_of_stock",
+                        Path = path,
+                        Content = $"Item '{product.Name}' ({itemId}) does not have sufficient stock for quantity {input.Quantity}.",
+                        Severity = "unrecoverable"
+                    });
+                    continue;
+                }
+
+                if (product.OrderMinimumQuantity > 1 && input.Quantity < product.OrderMinimumQuantity)
+                {
+                    messages.Add(new UcpMessage
+                    {
+                        Type = "error",
+                        Code = "quantity_below_minimum",
+                        Path = path,
+                        Content = $"Minimum order quantity for '{product.Name}' is {product.OrderMinimumQuantity}.",
+                        Severity = "recoverable"
+                    });
+                    continue;
+                }
+
+                if (product.OrderMaximumQuantity > 0 && input.Quantity > product.OrderMaximumQuantity)
+                {
+                    messages.Add(new UcpMessage
+                    {
+                        Type = "error",
+                        Code = "quantity_exceeds_maximum",
+                        Path = path,
+                        Content = $"Maximum order quantity for '{product.Name}' is {product.OrderMaximumQuantity}.",
+                        Severity = "recoverable"
+                    });
+                    continue;
+                }
+
+                resolved.Add(new ResolvedCartLine(
+                    RequestedLineId: input.Id,
+                    Sku: itemId,
+                    Product: product,
+                    Combination: combination,
+                    Quantity: input.Quantity));
+            }
+
+            return (resolved, messages);
+        }
+
+        private async Task<List<UcpMessage>> PopulateCustomerCartAsync(
+            Customer cartCustomer,
+            int storeId,
+            List<ResolvedCartLine> resolvedItems)
+        {
+            var warnings = new List<UcpMessage>();
+
+            for (var i = 0; i < resolvedItems.Count; i++)
+            {
+                var line = resolvedItems[i];
+                var nopWarnings = await _shoppingCartService.AddToCartAsync(
+                    customer: cartCustomer,
+                    product: line.Product,
+                    shoppingCartType: ShoppingCartType.ShoppingCart,
+                    storeId: storeId,
+                    attributesXml: line.Combination?.AttributesXml,
+                    quantity: line.Quantity,
+                    addRequiredProducts: true);
+
+                if (nopWarnings != null && nopWarnings.Count > 0)
+                {
+                    foreach (var warning in nopWarnings)
+                    {
+                        warnings.Add(new UcpMessage
+                        {
+                            Type = "warning",
+                            Code = "item_warning",
+                            Path = $"$.line_items[{i}]",
+                            Content = warning
+                        });
+                    }
+                }
+            }
+
+            return warnings;
+        }
+
+        private async Task<(Customer? Customer, DateTime? ExpiresAtUtc, IActionResult? ErrorResult)> LoadActiveUcpCartAsync(
+            string cartId,
+            int storeId,
+            string version,
+            string origin)
+        {
+            if (!TryParseCartId(cartId, out var customerGuid))
+            {
+                return (null, null, BuildUcpErrorResult(
+                    StatusCodes.Status404NotFound,
+                    version,
+                    code: "not_found",
+                    content: $"Cart '{cartId}' was not found.",
+                    severity: "unrecoverable",
+                    continueUrl: $"{origin}/cart"));
+            }
+
+            var cartCustomer = await _customerService.GetCustomerByGuidAsync(customerGuid);
+            if (cartCustomer == null)
+            {
+                return (null, null, BuildUcpErrorResult(
+                    StatusCodes.Status404NotFound,
+                    version,
+                    code: "not_found",
+                    content: $"Cart '{cartId}' was not found.",
+                    severity: "unrecoverable",
+                    continueUrl: $"{origin}/cart"));
+            }
+
+            var status = await _genericAttributeService.GetAttributeAsync<string>(cartCustomer, UcpCartStatusAttributeKey, storeId);
+            if (!string.Equals(status, CartStatusActive, StringComparison.OrdinalIgnoreCase))
+            {
+                return (null, null, BuildUcpErrorResult(
+                    StatusCodes.Status404NotFound,
+                    version,
+                    code: "not_found",
+                    content: $"Cart '{cartId}' is no longer active.",
+                    severity: "unrecoverable",
+                    continueUrl: $"{origin}/cart"));
+            }
+
+            var expiresRaw = await _genericAttributeService.GetAttributeAsync<string>(cartCustomer, UcpCartExpiresAtAttributeKey, storeId);
+            if (IsExpired(expiresRaw, out var parsedExpiry))
+            {
+                return (null, null, BuildUcpErrorResult(
+                    StatusCodes.Status404NotFound,
+                    version,
+                    code: "not_found",
+                    content: $"Cart '{cartId}' has expired.",
+                    severity: "unrecoverable",
+                    continueUrl: $"{origin}/cart"));
+            }
+
+            return (cartCustomer, parsedExpiry, null);
+        }
+
+        private async Task<UcpCartResponse> BuildCartResponseAsync(
+            Customer cartCustomer,
+            string cartId,
+            int storeId,
+            string version,
+            string origin,
+            DateTime? expiresAtUtc,
+            List<UcpMessage>? messages)
+        {
+            var cartItems = await _shoppingCartService.GetShoppingCartAsync(cartCustomer, ShoppingCartType.ShoppingCart, storeId)
+                            ?? new List<ShoppingCartItem>();
+
+            var responseItems = new List<UcpCartLineItem>();
+            long computedSubtotalMinor = 0;
+
+            for (var i = 0; i < cartItems.Count; i++)
+            {
+                var sci = cartItems[i];
+                var product = await _productService.GetProductByIdAsync(sci.ProductId);
+                if (product == null)
+                    continue;
+
+                var unitBasePrice = product.Price;
+                var sku = !string.IsNullOrWhiteSpace(product.Sku) ? product.Sku : product.Id.ToString(CultureInfo.InvariantCulture);
+
+                if (!string.IsNullOrWhiteSpace(sci.AttributesXml))
+                {
+                    var combo = await _productAttributeParser.FindProductAttributeCombinationAsync(product, sci.AttributesXml);
+                    if (combo != null)
+                    {
+                        if (!string.IsNullOrWhiteSpace(combo.Sku))
+                            sku = combo.Sku;
+                        if (combo.OverriddenPrice.HasValue)
+                            unitBasePrice = combo.OverriddenPrice.Value;
+                    }
+                }
+
+                var (unitPriceInclTax, _) = await _taxService.GetProductPriceAsync(
+                    product,
+                    unitBasePrice,
+                    includingTax: true,
+                    customer: cartCustomer);
+
+                var effectiveUnitPrice = unitPriceInclTax > 0m || unitBasePrice == 0m
+                    ? unitPriceInclTax
+                    : unitBasePrice;
+
+                var unitPriceMinor = ToMinorUnits(effectiveUnitPrice);
+                var lineTotalMinor = unitPriceMinor * sci.Quantity;
+                computedSubtotalMinor += lineTotalMinor;
+
+                responseItems.Add(new UcpCartLineItem
+                {
+                    Id = $"li_{i + 1}",
+                    Item = new UcpCartItem
+                    {
+                        Id = sku,
+                        Title = product.Name ?? sku,
+                        Price = unitPriceMinor
+                    },
+                    Quantity = sci.Quantity,
+                    Totals = new List<UcpTotal>
+                    {
+                        new() { Type = "subtotal", Amount = lineTotalMinor },
+                        new() { Type = "total", Amount = lineTotalMinor }
+                    }
+                });
+            }
+
+            long subtotalMinor = computedSubtotalMinor;
+            long discountMinor = 0;
+
+            if (cartItems.Count > 0)
+            {
+                var (discountAmount, _, subTotalWithoutDiscount, _, _) =
+                    await _orderTotalCalculationService.GetShoppingCartSubTotalAsync(cartItems, includingTax: true);
+
+                if (subTotalWithoutDiscount > 0m)
+                    subtotalMinor = ToMinorUnits(subTotalWithoutDiscount);
+
+                if (discountAmount > 0m)
+                    discountMinor = ToMinorUnits(discountAmount);
+            }
+
+            var totalMinor = Math.Max(0, subtotalMinor - discountMinor);
+            var totals = new List<UcpTotal>
+            {
+                new() { Type = "subtotal", Amount = subtotalMinor }
+            };
+
+            if (discountMinor > 0)
+            {
+                totals.Add(new UcpTotal { Type = "discount", Amount = -discountMinor });
+            }
+
+            totals.Add(new UcpTotal { Type = "total", Amount = totalMinor });
+
+            var currency = await GetStoreCurrencyCodeAsync();
+
+            return new UcpCartResponse
+            {
+                Ucp = BuildUcpEnvelope(version),
+                Id = cartId,
+                LineItems = responseItems,
+                Currency = currency,
+                Totals = totals,
+                Messages = messages != null && messages.Count > 0 ? messages : null,
+                ContinueUrl = $"{origin}/ucp/cart/{cartId}",
+                ExpiresAt = expiresAtUtc?.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)
+            };
+        }
+
+        private static bool IsStockAvailable(Product product, ProductAttributeCombination? combination, int requestedQuantity)
+        {
+            if (product.ManageInventoryMethod == ManageInventoryMethod.DontManageStock)
+                return true;
+
+            if (product.ManageInventoryMethod == ManageInventoryMethod.ManageStockByAttributes && combination != null)
+                return combination.AllowOutOfStockOrders || combination.StockQuantity >= requestedQuantity;
+
+            return product.BackorderMode != BackorderMode.NoBackorders || product.StockQuantity >= requestedQuantity;
+        }
+
+        private async Task<string> GetCanonicalOriginAsync()
+        {
+            string scheme;
+            string host;
+            int? port = null;
+
+            var store = await _storeContext.GetCurrentStoreAsync();
+            if (!string.IsNullOrWhiteSpace(store?.Url) &&
+                Uri.TryCreate(store.Url.Trim(), UriKind.Absolute, out var storeUri))
+            {
+                scheme = store.SslEnabled ? Uri.UriSchemeHttps : storeUri.Scheme;
+                host = storeUri.Host;
+                if (!storeUri.IsDefaultPort)
+                    port = storeUri.Port;
+            }
+            else if (Request != null && Request.Host.HasValue)
+            {
+                scheme = string.IsNullOrWhiteSpace(Request.Scheme) ? Uri.UriSchemeHttps : Request.Scheme;
+                host = Request.Host.Host;
+                port = Request.Host.Port;
+            }
+            else
+            {
+                return "https://www.rosecottagecroft.co.uk";
+            }
+
+            // Apply nopCommerce WWW canonicalization rule (skip localhost and Azure default hostnames)
+            var isLocalOrAzure = string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+                                 host.EndsWith(".azurewebsites.net", StringComparison.OrdinalIgnoreCase) ||
+                                 System.Net.IPAddress.TryParse(host, out _);
+
+            if (!isLocalOrAzure)
+            {
+                if (_seoSettings.WwwRequirement == WwwRequirement.WithWww &&
+                    !host.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
+                {
+                    host = $"www.{host}";
+                }
+                else if (_seoSettings.WwwRequirement == WwwRequirement.WithoutWww &&
+                         host.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
+                {
+                    host = host[4..];
+                }
+            }
+
+            var isDefaultPort = !port.HasValue ||
+                                (scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) && port == 443) ||
+                                (scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && port == 80);
+
+            return isDefaultPort ? $"{scheme}://{host}" : $"{scheme}://{host}:{port}";
+        }
+
+        private async Task<string> GetStoreCurrencyCodeAsync()
+        {
+            if (_currencySettings.PrimaryStoreCurrencyId > 0)
+            {
+                var currency = await _currencyService.GetCurrencyByIdAsync(_currencySettings.PrimaryStoreCurrencyId);
+                if (!string.IsNullOrWhiteSpace(currency?.CurrencyCode))
+                    return currency.CurrencyCode.ToUpperInvariant();
+            }
+
+            return "GBP";
+        }
+
+        private void EchoUcpHeaders()
+        {
+            if (Request == null || Response == null)
+                return;
+
+            if (Request.Headers.TryGetValue("Request-Id", out var requestId) && !string.IsNullOrWhiteSpace(requestId))
+                Response.Headers["Request-Id"] = requestId.ToString();
+
+            if (Request.Headers.TryGetValue("Idempotency-Key", out var idempotencyKey) && !string.IsNullOrWhiteSpace(idempotencyKey))
+                Response.Headers["Idempotency-Key"] = idempotencyKey.ToString();
+        }
+
+        private static UcpEnvelope BuildUcpEnvelope(string version, string? status = null)
+        {
+            return new UcpEnvelope
+            {
+                Version = version,
+                Status = status,
+                Capabilities = new Dictionary<string, List<UcpCapabilityRef>>
+                {
+                    [CartCapabilityName] = new List<UcpCapabilityRef>
+                    {
+                        new() { Version = version }
+                    }
+                }
+            };
+        }
+
+        private IActionResult BuildUcpErrorResult(
+            int statusCode,
+            string version,
+            string code,
+            string content,
+            string severity,
+            string? path = null,
+            string? continueUrl = null)
+        {
+            var payload = new UcpErrorResponse
+            {
+                Ucp = BuildUcpEnvelope(version, status: "error"),
+                Messages = new List<UcpMessage>
+                {
+                    new()
+                    {
+                        Type = "error",
+                        Code = code,
+                        Content = content,
+                        Severity = severity,
+                        Path = path
+                    }
+                },
+                ContinueUrl = continueUrl
+            };
+
+            return StatusCode(statusCode, payload);
+        }
+
+        private static string FormatCartId(Guid customerGuid) => $"{CartIdPrefix}{customerGuid:N}";
+
+        private static bool TryParseCartId(string? cartId, out Guid customerGuid)
+        {
+            customerGuid = Guid.Empty;
+            if (string.IsNullOrWhiteSpace(cartId) || !cartId.StartsWith(CartIdPrefix, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            return Guid.TryParseExact(cartId[CartIdPrefix.Length..], "N", out customerGuid);
+        }
+
+        private static bool IsExpired(string? expiresAtIso) => IsExpired(expiresAtIso, out _);
+
+        private static bool IsExpired(string? expiresAtIso, out DateTime? parsedUtc)
+        {
+            parsedUtc = null;
+            if (string.IsNullOrWhiteSpace(expiresAtIso))
+                return false;
+
+            if (!DateTime.TryParse(expiresAtIso, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var dt))
+                return false;
+
+            parsedUtc = dt;
+            return dt <= DateTime.UtcNow;
+        }
+
+        private static long ToMinorUnits(decimal amount) =>
+            (long)Math.Round(amount * 100m, 0, MidpointRounding.AwayFromZero);
+
+        private sealed record ResolvedCartLine(
+            string? RequestedLineId,
+            string Sku,
+            Product Product,
+            ProductAttributeCombination? Combination,
+            int Quantity);
+
+        #endregion
+    }
 }
