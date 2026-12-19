@@ -12,8 +12,8 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Models
         [NopResourceDisplayName("Plugins.Misc.UniversalCommerce.Fields.ProtocolVersion")]
         public string ProtocolVersion { get; set; }
 
-        [NopResourceDisplayName("Plugins.Misc.UniversalCommerce.Fields.AllowAutonomousCheckout")]
-        public bool AllowAutonomousCheckout { get; set; }
+        [NopResourceDisplayName("Plugins.Misc.UniversalCommerce.Fields.CartExpirationHours")]
+        public int CartExpirationHours { get; set; }
 
         [NopResourceDisplayName("Plugins.Misc.UniversalCommerce.Fields.PermitLimit")]
         public int PermitLimit { get; set; }

@@ -36,8 +36,8 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             var model = new ConfigurationModel
             {
                 Enabled = _ucpSettings.Enabled,
-                ProtocolVersion = _ucpSettings.ProtocolVersion,
-                AllowAutonomousCheckout = _ucpSettings.AllowAutonomousCheckout,
+                ProtocolVersion = _ucpSettings.GetEffectiveProtocolVersion(),
+                CartExpirationHours = _ucpSettings.CartExpirationHours > 0 ? _ucpSettings.CartExpirationHours : 24,
                 PermitLimit = _ucpSettings.PermitLimit,
                 WindowInSeconds = _ucpSettings.WindowInSeconds,
                 QueueLimit = _ucpSettings.QueueLimit
@@ -53,8 +53,10 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
 
             // Map UI updates back onto the persistent settings instance
             _ucpSettings.Enabled = model.Enabled;
-            _ucpSettings.ProtocolVersion = model.ProtocolVersion;
-            _ucpSettings.AllowAutonomousCheckout = model.AllowAutonomousCheckout;
+            _ucpSettings.ProtocolVersion = string.IsNullOrWhiteSpace(model.ProtocolVersion)
+                ? UcpSettings.DefaultProtocolVersion
+                : model.ProtocolVersion.Trim();
+            _ucpSettings.CartExpirationHours = model.CartExpirationHours > 0 ? model.CartExpirationHours : 24;
             _ucpSettings.PermitLimit = model.PermitLimit;
             _ucpSettings.WindowInSeconds = model.WindowInSeconds;
             _ucpSettings.QueueLimit = model.QueueLimit;

@@ -28,9 +28,9 @@ public class UniversalCommercePlugin : BasePlugin
     {
         await _localizationService.AddOrUpdateLocaleResourceAsync(new Dictionary<string, string>
         {
-            ["Plugins.Misc.UniversalCommerce.Fields.Enabled"] = "Enable Google Agentic Commerce",
-            ["Plugins.Misc.UniversalCommerce.Fields.ProtocolVersion"] = "Protocol Version (e.g. ap2)",
-            ["Plugins.Misc.UniversalCommerce.Fields.AllowAutonomousCheckout"] = "Allow Autonomous Checkout",
+            ["Plugins.Misc.UniversalCommerce.Fields.Enabled"] = "Enable Google Agentic Commerce (UCP)",
+            ["Plugins.Misc.UniversalCommerce.Fields.ProtocolVersion"] = "UCP Protocol Version (YYYY-MM-DD, e.g. 2026-08-25)",
+            ["Plugins.Misc.UniversalCommerce.Fields.CartExpirationHours"] = "Cart Session Expiration (Hours)",
             ["Plugins.Misc.UniversalCommerce.Fields.PermitLimit"] = "Rate Limit (Permits per Window)",
             ["Plugins.Misc.UniversalCommerce.Fields.WindowInSeconds"] = "Rate Limit Window (Seconds)",
             ["Plugins.Misc.UniversalCommerce.Fields.QueueLimit"] = "Rate Limit Queue Size"
