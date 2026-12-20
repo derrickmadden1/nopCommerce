@@ -139,7 +139,8 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
                                 ["schema"] = $"https://ucp.dev/{version}/schemas/shopping/cart.json"
                             }
                         }
-                    }
+                    },
+                    ["payment_handlers"] = new Dictionary<string, object>()
                 }
             };
 
