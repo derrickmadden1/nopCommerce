@@ -1401,11 +1401,33 @@ public partial class ShoppingCartModelFactory : IShoppingCartModelFactory
             model.DisplayTax = displayTax;
 
             //total
+            model.CurrencyCode = currentCurrency.CurrencyCode;
             var (shoppingCartTotalBase, orderTotalDiscountAmountBase, _, appliedGiftCards, redeemedRewardPoints, redeemedRewardPointsAmount) = await _orderTotalCalculationService.GetShoppingCartTotalAsync(cart);
             if (shoppingCartTotalBase.HasValue)
             {
                 var shoppingCartTotal = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(shoppingCartTotalBase.Value, currentCurrency);
                 model.OrderTotal = await _priceFormatter.FormatPriceAsync(shoppingCartTotal, true, false);
+
+                var savedShippingInclTaxBase = model.RequiresShipping
+                    ? ((await _orderTotalCalculationService.GetShoppingCartShippingTotalAsync(cart, true)).shippingTotal ?? decimal.Zero)
+                    : decimal.Zero;
+                var totalExclShippingBase = Math.Max(decimal.Zero, shoppingCartTotalBase.Value - savedShippingInclTaxBase);
+                model.TotalExclShippingValue = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(totalExclShippingBase, currentCurrency);
+            }
+            else
+            {
+                // When no shipping method is saved yet, compute the shipping-exclusive order total
+                // on the same VAT-inclusive basis as the shipping rates displayed on the shipping step.
+                var (_, _, _, subTotalWithDiscountInclTaxBase, _) = await _orderTotalCalculationService.GetShoppingCartSubTotalAsync(cart, true);
+                var giftCardsTotalBase = appliedGiftCards?.Sum(gc => gc.AmountCanBeUsed) ?? decimal.Zero;
+                var totalExclShippingBase = subTotalWithDiscountInclTaxBase
+                    + paymentMethodAdditionalFeeWithTaxBase
+                    - orderTotalDiscountAmountBase
+                    - giftCardsTotalBase
+                    - redeemedRewardPointsAmount;
+                if (totalExclShippingBase < decimal.Zero)
+                    totalExclShippingBase = decimal.Zero;
+                model.TotalExclShippingValue = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(totalExclShippingBase, currentCurrency);
             }
 
             //cumulative discount

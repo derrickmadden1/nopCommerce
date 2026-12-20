@@ -43,6 +43,9 @@ public partial record OrderTotalsModel : BaseNopModel
 
     public string OrderTotal { get; set; }
 
+    public decimal? TotalExclShippingValue { get; set; }
+    public string CurrencyCode { get; set; }
+
     #region Nested classes
 
     public partial record TaxRate : BaseNopModel

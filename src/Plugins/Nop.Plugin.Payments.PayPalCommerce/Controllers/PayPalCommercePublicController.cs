@@ -158,8 +158,18 @@ public class PayPalCommercePublicController : BasePublicController
     public async Task<IActionResult> CreateOrder(int placement, string paymentSource, int cardId, bool saveCard)
     {
         var customer = await _workContext.GetCurrentCustomerAsync();
+        var attemptTimestampUtc = DateTime.UtcNow.ToString("O");
+        await _logger.InformationAsync(
+            $"{PayPalCommerceDefaults.SystemName} CreateOrder attempt at {attemptTimestampUtc}: customerId={customer?.Id ?? 0}, placement={(ButtonPlacement)placement}, paymentSource={paymentSource ?? "unknown"}, cardId={cardId}.",
+            customer: customer);
+
         if (customer is not null && _activeCustomerFinalizations.TryGetValue(customer.Id, out var activeCount) && activeCount > 0)
+        {
+            await _logger.WarningAsync(
+                $"{PayPalCommerceDefaults.SystemName} CreateOrder blocked (finalization already in flight) at {attemptTimestampUtc}: customerId={customer.Id}, paymentSource={paymentSource ?? "unknown"}.",
+                customer: customer);
             return ErrorJson("Your payment is already being processed. Please wait and do not submit again.");
+        }
 
         var lockKey = $"create-order:{customer?.Id ?? 0}";
         var lockEntry = RentKeyedLock(lockKey);
@@ -168,7 +178,12 @@ public class PayPalCommercePublicController : BasePublicController
         {
             acquired = await lockEntry.Semaphore.WaitAsync(0);
             if (!acquired)
+            {
+                await _logger.WarningAsync(
+                    $"{PayPalCommerceDefaults.SystemName} CreateOrder blocked (duplicate concurrent CreateOrder) at {attemptTimestampUtc}: customerId={customer?.Id ?? 0}, paymentSource={paymentSource ?? "unknown"}.",
+                    customer: customer);
                 return ErrorJson("Your payment is already being processed. Please wait and do not submit again.");
+            }
 
             var model = await _modelFactory.PrepareOrderModelAsync((ButtonPlacement)placement, null, paymentSource, cardId, saveCard);
 
@@ -176,6 +191,10 @@ public class PayPalCommercePublicController : BasePublicController
                 await _logger.ErrorAsync($"{PayPalCommerceDefaults.SystemName} error in CreateOrder: {model.Error}");
             else if (string.IsNullOrEmpty(model.OrderId))
                 await _logger.ErrorAsync($"{PayPalCommerceDefaults.SystemName} error in CreateOrder: OrderId is empty, but no error message was provided.");
+            else
+                await _logger.InformationAsync(
+                    $"{PayPalCommerceDefaults.SystemName} CreateOrder succeeded at {DateTime.UtcNow:O}: customerId={customer?.Id ?? 0}, paypalOrderId={model.OrderId}, status={model.Status}, paymentSource={paymentSource ?? "unknown"}.",
+                    customer: customer);
 
             if (model.LoginIsRequired)
                 return Json(new { redirect = Url.RouteUrl(NopRouteNames.General.LOGIN, new { returnUrl = Url.RouteUrl(NopRouteNames.General.CART) }) });
@@ -221,10 +240,21 @@ public class PayPalCommercePublicController : BasePublicController
     [HttpPost]
     public async Task<IActionResult> ApproveOrder(string orderId, string liabilityShift)
     {
-        if (TryGetCompletedOrderId(orderId, out var existingCompletedOrderId))
-            return Json(new { redirect = Url.RouteUrl(NopRouteNames.Standard.CHECKOUT_COMPLETED, new { orderId = existingCompletedOrderId }) });
-
         var customer = await _workContext.GetCurrentCustomerAsync();
+        var attemptTimestampUtc = DateTime.UtcNow.ToString("O");
+
+        if (TryGetCompletedOrderId(orderId, out var existingCompletedOrderId))
+        {
+            await _logger.InformationAsync(
+                $"{PayPalCommerceDefaults.SystemName} ApproveOrder idempotent replay at {attemptTimestampUtc}: paypalOrderId={orderId}, existingNopOrderId={existingCompletedOrderId}, customerId={customer?.Id ?? 0}.",
+                customer: customer);
+            return Json(new { redirect = Url.RouteUrl(NopRouteNames.Standard.CHECKOUT_COMPLETED, new { orderId = existingCompletedOrderId }) });
+        }
+
+        await _logger.InformationAsync(
+            $"{PayPalCommerceDefaults.SystemName} ApproveOrder attempt at {attemptTimestampUtc}: paypalOrderId={orderId}, liabilityShift={liabilityShift ?? "none"}, customerId={customer?.Id ?? 0}.",
+            customer: customer);
+
         var lockKey = !string.IsNullOrWhiteSpace(orderId)
             ? $"finalize-order:{orderId.Trim().ToUpperInvariant()}"
             : $"finalize-customer:{customer?.Id ?? 0}";
@@ -237,6 +267,10 @@ public class PayPalCommercePublicController : BasePublicController
             acquired = await lockEntry.Semaphore.WaitAsync(0);
             if (!acquired)
             {
+                await _logger.WarningAsync(
+                    $"{PayPalCommerceDefaults.SystemName} ApproveOrder duplicate in-flight submission intercepted at {attemptTimestampUtc}: paypalOrderId={orderId}, customerId={customer?.Id ?? 0}.",
+                    customer: customer);
+
                 // A request for this exact PayPal order is already in progress.
                 // Wait briefly for it to complete so we can redirect cleanly to the same confirmation page without double-charging.
                 var waited = await lockEntry.Semaphore.WaitAsync(TimeSpan.FromSeconds(60));
@@ -271,7 +305,12 @@ public class PayPalCommercePublicController : BasePublicController
                 return Json(new { redirect = Url.RouteUrl(NopRouteNames.General.CART) });
 
             if (!string.IsNullOrEmpty(model.Error))
+            {
+                await _logger.WarningAsync(
+                    $"{PayPalCommerceDefaults.SystemName} ApproveOrder failed during approval at {DateTime.UtcNow:O}: paypalOrderId={orderId}, customerId={customer?.Id ?? 0}, error={model.Error}",
+                    customer: customer);
                 return ErrorJson(model.Error);
+            }
 
             //order is approved but the customer must confirm it before (if not yet completed)
             if (!model.PayNow)
@@ -285,10 +324,19 @@ public class PayPalCommercePublicController : BasePublicController
             //or pay it right now
             var completedModel = await _modelFactory.PrepareOrderCompletedModelAsync(orderId, liabilityShift);
             if (!string.IsNullOrEmpty(completedModel.Error))
+            {
+                await _logger.WarningAsync(
+                    $"{PayPalCommerceDefaults.SystemName} ApproveOrder failed during completion at {DateTime.UtcNow:O}: paypalOrderId={orderId}, customerId={customer?.Id ?? 0}, error={completedModel.Error}",
+                    customer: customer);
                 return ErrorJson(completedModel.Error);
+            }
 
             if (!string.IsNullOrEmpty(completedModel.OrderId))
                 CacheCompletedOrderId(orderId, completedModel.OrderId);
+
+            await _logger.InformationAsync(
+                $"{PayPalCommerceDefaults.SystemName} ApproveOrder completed at {DateTime.UtcNow:O}: paypalOrderId={orderId}, nopOrderId={completedModel.OrderId}, customerId={customer?.Id ?? 0}.",
+                customer: customer);
 
             if (!string.IsNullOrEmpty(completedModel.Warning))
                 _notificationService.ErrorNotification(completedModel.Warning);
@@ -302,6 +350,23 @@ public class PayPalCommercePublicController : BasePublicController
 
             ReturnKeyedLock(lockKey, lockEntry, acquired);
         }
+    }
+
+    [HttpPost]
+    [IgnoreAntiforgeryToken]
+    public async Task<IActionResult> LogWalletRenderFailure(string reason, string detail, string placement)
+    {
+        var customer = await _workContext.GetCurrentCustomerAsync();
+        var safeReason = string.IsNullOrWhiteSpace(reason) ? "unknown" : reason.Trim();
+        var safeDetail = string.IsNullOrWhiteSpace(detail) ? string.Empty : detail.Trim();
+        if (safeReason.Length > 100) safeReason = safeReason[..100];
+        if (safeDetail.Length > 500) safeDetail = safeDetail[..500];
+
+        await _logger.WarningAsync(
+            $"{PayPalCommerceDefaults.SystemName} PayPal wallet button render failure at {DateTime.UtcNow:O}: reason={safeReason}, placement={placement ?? "unknown"}, detail={safeDetail}",
+            customer: customer);
+
+        return Json(new { logged = true });
     }
 
     public async Task<IActionResult> ConfirmOrder(string orderId, string token, string liabilityShift, bool approve)

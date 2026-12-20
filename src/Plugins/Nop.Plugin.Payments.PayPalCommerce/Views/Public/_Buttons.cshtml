@@ -362,6 +362,19 @@ else
         }
     }
 
+    #paypal-buttons-fallback {
+        display: none;
+        max-width: 480px;
+        margin: 8px auto 14px auto;
+        padding: 12px 16px;
+        border-radius: 6px;
+        border: 1px solid #cbd5e1;
+        background-color: #f8fafc;
+        color: #334155;
+        font-size: 0.9rem;
+        line-height: 1.45;
+        text-align: center;
+    }
     .card-vault {
         display: flex !important;
         align-items: center !important;
@@ -414,6 +427,12 @@ else
 }
 
 <div id="@paypalButtonContainer" class="paypal-button-container"></div>
+@if (Model.Placement == ButtonPlacement.PaymentMethod)
+{
+    <div id="paypal-buttons-fallback" role="status" aria-live="polite">
+        PayPal isn't available right now — you can still pay by card or G Pay.
+    </div>
+}
 @if (Model.Placement == ButtonPlacement.PaymentMethod && settings.UseAlternativePayments)
 {
     <div id="@paypalApmContainer" class="paypal-apm-container"></div>
@@ -563,14 +582,14 @@ else
             }
             $('#card-form-general-error').empty().hide();
             if (showStatus !== false) {
-                showCardStatusMessage("Processing your payment \u2014 please don't close this page.", false);
+                showCardStatusMessage("Processing your payment \u2014 this can take up to a minute. Please don't close this page.", false);
                 var slowTimeoutMs = (typeof window.paypalCardSlowTimeoutMs === 'number' && window.paypalCardSlowTimeoutMs > 0)
                     ? window.paypalCardSlowTimeoutMs
-                    : 30000;
+                    : 60000;
                 cardSubmitSlowTimer = setTimeout(function () {
                     if (isCardSubmitting) {
                         showCardStatusMessage(
-                            "This is taking longer than usual while your bank or PayPal confirms the payment. Please stay on this page and don't submit again so you aren't charged twice. If nothing changes after another minute, check your email for an order confirmation before trying again.",
+                            "This is taking longer than usual while your bank or PayPal confirms the payment. Please check your email or bank before trying again so you aren't charged twice.",
                             true
                         );
                     }
@@ -615,24 +634,6 @@ else
 
         var noShippingChange = isPaymentMethodPage || @((!Model.Cart.IsShippable).ToString().ToLower());
 
-        //render PayPal buttons
-        paypalButtonContainer = paypal.Buttons({
-            onInit: initCallback,
-            onClick: clickCallback,
-            createOrder: createOrderCallback,
-            onApprove: approveCallback,
-            onCancel: cancelCallback,
-            onError: errorCallback,
-            onShippingAddressChange: noShippingChange ? null : shippingAddressChangeCallback,
-            onShippingOptionsChange: noShippingChange ? null : shippingOptionsChangeCallback,
-            style: {
-                layout: '@(Model.Placement == ButtonPlacement.Product ? "horizontal" : settings.StyleLayout)',
-                color: '@settings.StyleColor',
-                shape: '@settings.StyleShape',
-                label: '@settings.StyleLabel',
-                tagline: '@(Model.Placement == ButtonPlacement.Product || settings.StyleLayout == "horizontal" ? settings.StyleTagline : string.Empty)'
-            }
-        });
         function dismissLoadingIndicator() {
             var $indicator = $('#paypal-loading-indicator');
             if ($indicator.length > 0) {
@@ -641,16 +642,146 @@ else
             $('#@paypalCardContainer').css({ 'opacity': '1', 'pointer-events': 'auto' });
         }
 
-        var buttonsPromise = paypalButtonContainer.render('#@paypalButtonContainer');
-        if (buttonsPromise && typeof buttonsPromise.then === 'function') {
-            buttonsPromise.then(dismissLoadingIndicator).catch(dismissLoadingIndicator);
-        } else {
-            dismissLoadingIndicator();
+        var walletFailureLogged = false;
+        var walletRetryAttempted = false;
+        function logWalletRenderFailure(reason, detail) {
+            if (walletFailureLogged) return;
+            walletFailureLogged = true;
+            console.warn('PayPal wallet buttons failed to render:', reason, detail || '');
+
+            try {
+                var logUrl = '@(Url.Action("LogWalletRenderFailure", "PayPalCommercePublic"))';
+                var formBody = new URLSearchParams({
+                    reason: reason || 'render_failed',
+                    detail: detail ? String(detail).slice(0, 500) : '',
+                    placement: '@Model.Placement'
+                });
+                if (navigator.sendBeacon) {
+                    navigator.sendBeacon(logUrl, formBody);
+                } else if (typeof fetch === 'function') {
+                    fetch(logUrl, { method: 'POST', body: formBody, keepalive: true }).catch(function () { });
+                }
+            } catch (e) {
+                // Non-critical diagnostic logging
+            }
         }
+
+        function isPayPalButtonRendered() {
+            var el = document.getElementById('@paypalButtonContainer');
+            if (!el) return false;
+            var hasFrameOrChild = el.querySelector('iframe') !== null || el.children.length > 0;
+            return hasFrameOrChild && el.offsetHeight > 0;
+        }
+
+        function showPayPalButtonsFallback(reason, detail) {
+            if (!isPaymentMethodPage || isApm) return;
+            $('#paypal-buttons-fallback').show();
+            logWalletRenderFailure(reason, detail);
+        }
+
+        function hidePayPalButtonsFallback() {
+            $('#paypal-buttons-fallback').hide();
+        }
+
+        function renderPayPalButtons(isRetry) {
+            if (typeof paypal === 'undefined' || typeof paypal.Buttons !== 'function') {
+                dismissLoadingIndicator();
+                showPayPalButtonsFallback('sdk_unavailable', 'window.paypal.Buttons is undefined');
+                return;
+            }
+
+            try {
+                if (isRetry) {
+                    $('#@paypalButtonContainer').empty();
+                }
+
+                paypalButtonContainer = paypal.Buttons({
+                    onInit: initCallback,
+                    onClick: clickCallback,
+                    createOrder: createOrderCallback,
+                    onApprove: approveCallback,
+                    onCancel: cancelCallback,
+                    onError: errorCallback,
+                    onShippingAddressChange: noShippingChange ? null : shippingAddressChangeCallback,
+                    onShippingOptionsChange: noShippingChange ? null : shippingOptionsChangeCallback,
+                    style: {
+                        layout: '@(Model.Placement == ButtonPlacement.Product ? "horizontal" : settings.StyleLayout)',
+                        color: '@settings.StyleColor',
+                        shape: '@settings.StyleShape',
+                        label: '@settings.StyleLabel',
+                        tagline: '@(Model.Placement == ButtonPlacement.Product || settings.StyleLayout == "horizontal" ? settings.StyleTagline : string.Empty)'
+                    }
+                });
+
+                var verifyRender = function (reasonIfMissing) {
+                    if (!isPaymentMethodPage || isApm) return;
+                    if (isPayPalButtonRendered()) {
+                        hidePayPalButtonsFallback();
+                        // Follow-up check catches buttons that briefly flash then vanish
+                        if (!isRetry) {
+                            setTimeout(function () {
+                                if (!isApm && !isPayPalButtonRendered()) {
+                                    renderPayPalButtons(true);
+                                }
+                            }, 4000);
+                        }
+                        return;
+                    }
+
+                    if (!isRetry && !walletRetryAttempted) {
+                        walletRetryAttempted = true;
+                        console.warn('PayPal wallet buttons not visible; retrying once.');
+                        renderPayPalButtons(true);
+                    } else {
+                        showPayPalButtonsFallback(reasonIfMissing || 'empty_after_retry', 'Container remained empty or zero-height after retry');
+                    }
+                };
+
+                var buttonsPromise = paypalButtonContainer.render('#@paypalButtonContainer');
+                if (buttonsPromise && typeof buttonsPromise.then === 'function') {
+                    buttonsPromise.then(function () {
+                        dismissLoadingIndicator();
+                        setTimeout(function () { verifyRender('empty_after_render'); }, 1500);
+                    }).catch(function (err) {
+                        dismissLoadingIndicator();
+                        var errText = (err && (err.message || err.toString())) || 'render_rejected';
+                        if (!isRetry && !walletRetryAttempted) {
+                            walletRetryAttempted = true;
+                            console.warn('PayPal wallet buttons render rejected; retrying once:', errText);
+                            setTimeout(function () { renderPayPalButtons(true); }, 500);
+                        } else {
+                            showPayPalButtonsFallback('render_rejected', errText);
+                        }
+                    });
+                } else {
+                    dismissLoadingIndicator();
+                    setTimeout(function () { verifyRender('empty_after_render'); }, 1500);
+                }
+
+                // Safety verification in case render() promise neither resolves nor rejects
+                setTimeout(function () {
+                    dismissLoadingIndicator();
+                    if (!isPayPalButtonRendered()) {
+                        verifyRender('render_timeout');
+                    }
+                }, 3500);
+            } catch (ex) {
+                dismissLoadingIndicator();
+                var exText = (ex && (ex.message || ex.toString())) || 'render_exception';
+                if (!isRetry && !walletRetryAttempted) {
+                    walletRetryAttempted = true;
+                    setTimeout(function () { renderPayPalButtons(true); }, 500);
+                } else {
+                    showPayPalButtonsFallback('render_exception', exText);
+                }
+            }
+        }
+
+        renderPayPalButtons(false);
         setTimeout(dismissLoadingIndicator, 1500);
 
         //render Card Fields (if available)
-        if ($('#@paypalCardContainer').length > 0) {
+        if ($('#@paypalCardContainer').length > 0 && typeof paypal !== 'undefined' && typeof paypal.CardFields === 'function') {
             var cardStyle = {
                 'input': {
                     'font-size': '15px',
@@ -995,7 +1126,7 @@ else
                             waitingPayPal = false;
 
                             var errorMsg = (error && (error.message || (error.details && error.details.issue) || error.toString())) || '';
-                            if (errorMsg === 'REDIRECTING') {
+                            if (errorMsg === 'REDIRECTING' || errorMsg === 'APPROVE_TIMEOUT') {
                                 return;
                             }
 
@@ -1065,7 +1196,7 @@ else
 
         //render Apple Pay button
         var useApplePay = @((settings.UseApplePay && Model.Placement != ButtonPlacement.Product).ToString().ToLower());
-        if (useApplePay && (!isCartPage || $('#checkout').length > 0)) {
+        if (useApplePay && typeof paypal !== 'undefined' && typeof paypal.Applepay === 'function' && (!isCartPage || $('#checkout').length > 0)) {
             if (window.ApplePaySession) {
                 if (ApplePaySession.canMakePayments()) {
                     //get merchant configs and render the button
@@ -1086,7 +1217,7 @@ else
 
         //render Google Pay button
         var useGooglePay = @settings.UseGooglePay.ToString().ToLower();
-        if (useGooglePay && google && paypal.Googlepay && (!isCartPage || $('#checkout').length > 0)) {
+        if (useGooglePay && typeof google !== 'undefined' && typeof paypal !== 'undefined' && paypal.Googlepay && (!isCartPage || $('#checkout').length > 0)) {
             onGooglePayLoaded();
         }
     });
@@ -1380,6 +1511,7 @@ else
         if (!err) return;
         var msg = (typeof err === 'string') ? err : (err.message || '');
         if (msg === 'REDIRECTING' ||
+            msg === 'APPROVE_TIMEOUT' ||
             msg.indexOf('Expected an order id to be passed') !== -1 ||
             msg.indexOf('postMessage') !== -1 ||
             msg.indexOf('approveCallback') !== -1 ||
@@ -1490,11 +1622,18 @@ else
                 },
                 error: function (jqXHR, textStatus, errorThrown) {
                     displayAjaxLoading(false);
-                    waitingPayPal = false;
                     clearCardSubmitTimer();
-                    var errText = textStatus === 'timeout'
-                        ? "We didn't receive a response in time while confirming your payment. Please check your email for an order confirmation before trying again so you aren't charged twice."
-                        : (errorThrown || textStatus || "We lost connection while confirming your payment. Please check your email for an order confirmation before trying again.");
+                    if (textStatus === 'timeout') {
+                        // Do not re-enable the pay button after a confirmation timeout to prevent duplicate charges
+                        showCardStatusMessage(
+                            "This is taking longer than usual. Please check your email or bank for an order confirmation before trying again so you aren't charged twice.",
+                            true
+                        );
+                        reject(new Error('APPROVE_TIMEOUT'));
+                        return;
+                    }
+                    waitingPayPal = false;
+                    var errText = errorThrown || textStatus || "We lost connection while confirming your payment. Please check your email for an order confirmation before trying again.";
                     setCardSubmitProcessing(false);
                     if ($('#card-form-general-error').length > 0 && isPaymentMethodPage) {
                         showCardGeneralError(errText);
