@@ -193,6 +193,7 @@ public partial class LlmsModelFactory : ILlmsModelFactory
             sb.AppendLine();
             sb.AppendLine($"- **Base URL:** {storeLocation}");
             sb.AppendLine($"- **Search Endpoint:** `{storeLocation}search?q={{query}}`");
+            sb.AppendLine($"- **UCP Discovery Profile:** {storeLocation}.well-known/ucp");
             sb.AppendLine("- **Authentication:** Browsing the catalog and viewing published products requires no authentication.");
             sb.AppendLine();
 

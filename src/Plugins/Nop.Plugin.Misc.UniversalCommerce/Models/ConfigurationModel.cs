@@ -15,6 +15,9 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Models
         [NopResourceDisplayName("Plugins.Misc.UniversalCommerce.Fields.CartExpirationHours")]
         public int CartExpirationHours { get; set; }
 
+        [NopResourceDisplayName("Plugins.Misc.UniversalCommerce.Fields.PublicSigningKeysJson")]
+        public string? PublicSigningKeysJson { get; set; }
+
         [NopResourceDisplayName("Plugins.Misc.UniversalCommerce.Fields.PermitLimit")]
         public int PermitLimit { get; set; }
 

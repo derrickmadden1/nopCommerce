@@ -10,6 +10,11 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Domain
         public bool Enabled { get; set; } = true;
         public string ProtocolVersion { get; set; } = DefaultProtocolVersion;
         public int CartExpirationHours { get; set; } = 24;
+        /// <summary>
+        /// Optional JSON array of public JWK objects published under top-level "keys" in /.well-known/ucp (UCP 2026-08-25).
+        /// Leave blank to omit "keys" (never store placeholder or private key material here).
+        /// </summary>
+        public string PublicSigningKeysJson { get; set; } = string.Empty;
         public int PermitLimit { get; set; } = 100;
         public int WindowInSeconds { get; set; } = 60;
         public int QueueLimit { get; set; } = 10;

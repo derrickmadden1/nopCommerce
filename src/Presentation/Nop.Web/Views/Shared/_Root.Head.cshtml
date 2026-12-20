@@ -1,3 +1,4 @@
+@using Nop.Core
 @using Nop.Core.Domain.Catalog
 @using Nop.Core.Domain.Common
 @using Nop.Core.Domain.FilterLevels
@@ -10,6 +11,7 @@
 @inject FilterLevelSettings filterLevelSettings
 @inject IEventPublisher eventPublisher
 @inject IPermissionService permissionService
+@inject IStoreContext storeContext
 @inject SeoSettings seoSettings
 
 @{
@@ -71,6 +73,13 @@
         description = new Microsoft.AspNetCore.Html.HtmlString("Rose Cottage Croft - handcrafted natural soaps, balms, lotions, and artisanal goods crafted with care from the Scottish Highlands.");
     }
     var keywords = await NopHtml.GenerateMetaKeywordsAsync();
+    var currentStore = await storeContext.GetCurrentStoreAsync();
+    var storeName = !string.IsNullOrWhiteSpace(currentStore?.Name) ? currentStore.Name : "Rose Cottage Croft";
+    var isHomePage = Context.Request.Path.Value == "/" || string.IsNullOrEmpty(Context.Request.Path.Value);
+    var isProductPage = currentController.Equals("Product", StringComparison.OrdinalIgnoreCase);
+    var ogUrl = isHomePage
+        ? "https://www.rosecottagecroft.co.uk/"
+        : $"https://www.rosecottagecroft.co.uk{Context.Request.Path}";
 }
 <!DOCTYPE html>
 <html lang="@CultureInfo.CurrentUICulture.TwoLetterISOLanguageName" dir="@Html.GetUIDirection(!await Html.ShouldUseRtlThemeAsync())" class="@NopHtml.GeneratePageCssClasses()">
@@ -108,6 +117,15 @@
     <noscript><!link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" /></noscript>
     <link rel="alternate" type="text/plain" title="llms.txt" href="/llms.txt" />
     <link rel="alternate" type="text/plain" title="llms-full.txt" href="/llms-full.txt" />
+    <meta property="og:site_name" content="@storeName" />
+    @if (!isProductPage)
+    {
+        <meta property="og:type" content="website" />
+        <meta property="og:title" content="@title" />
+        <meta property="og:description" content="@description" />
+        <meta property="og:url" content="@ogUrl" />
+        <meta name="twitter:card" content="summary_large_image" />
+    }
     <meta property="og:image" content="https://rccstorageaccount.blob.core.windows.net/rosecottagestore/og-image.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />

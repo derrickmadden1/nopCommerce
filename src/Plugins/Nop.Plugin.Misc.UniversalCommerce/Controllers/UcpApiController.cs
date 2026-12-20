@@ -93,6 +93,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
         #region Discovery Profile (/.well-known/ucp)
 
         [HttpGet]
+        [HttpHead]
         public async Task<IActionResult> GetManifest()
         {
             var version = _ucpSettings.GetEffectiveProtocolVersion();
@@ -143,6 +144,12 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
                     ["payment_handlers"] = new Dictionary<string, object>()
                 }
             };
+
+            var publicKeys = TryParsePublicKeys(_ucpSettings.PublicSigningKeysJson);
+            if (publicKeys != null && publicKeys.Count > 0)
+            {
+                manifest["keys"] = publicKeys;
+            }
 
             Response.Headers["Access-Control-Allow-Origin"] = "*";
             Response.Headers["Cache-Control"] = "public, max-age=3600";
@@ -968,6 +975,38 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
 
             parsedUtc = dt;
             return dt <= DateTime.UtcNow;
+        }
+
+        internal static List<Dictionary<string, object>>? TryParsePublicKeys(string? rawJson)
+        {
+            if (string.IsNullOrWhiteSpace(rawJson))
+                return null;
+
+            try
+            {
+                var keys = Newtonsoft.Json.JsonConvert.DeserializeObject<List<Dictionary<string, object>>>(rawJson);
+                if (keys == null || keys.Count == 0)
+                    return null;
+
+                foreach (var key in keys)
+                {
+                    if (key == null)
+                        return null;
+
+                    // Reject private key material ("d") and require basic JWK metadata ("kty", "kid")
+                    var hasKty = key.TryGetValue("kty", out var kty) && !string.IsNullOrWhiteSpace(kty?.ToString());
+                    var hasKid = key.TryGetValue("kid", out var kid) && !string.IsNullOrWhiteSpace(kid?.ToString());
+                    var hasPrivateParam = key.Keys.Any(k => string.Equals(k, "d", StringComparison.OrdinalIgnoreCase));
+                    if (!hasKty || !hasKid || hasPrivateParam)
+                        return null;
+                }
+
+                return keys;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static long ToMinorUnits(decimal amount) =>
