@@ -36,8 +36,17 @@
                             @for (var i = 0; i < Model.ShippingMethods.Count; i++)
                             {
                                 var shippingMethod = Model.ShippingMethods[i];
+                                var isPickupOption = shippingMethod.ShippingOption?.IsPickupInStore == true ||
+                                    (!string.IsNullOrEmpty(shippingMethod.Name) && shippingMethod.Name.Contains("Pick up", StringComparison.OrdinalIgnoreCase));
                                 <div class="method-card-modern @(shippingMethod.Selected ? "selected" : "")">
-                                    <input id="shippingoption_@(i)" type="radio" name="shippingoption" value="@(shippingMethod.Name)___@(shippingMethod.ShippingRateComputationMethodSystemName)" checked="@shippingMethod.Selected" />
+                                    <input id="shippingoption_@(i)"
+                                           type="radio"
+                                           name="shippingoption"
+                                           value="@(shippingMethod.Name)___@(shippingMethod.ShippingRateComputationMethodSystemName)"
+                                           data-shipping-rate="@shippingMethod.Rate.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)"
+                                           data-shipping-name="@shippingMethod.Name"
+                                           data-is-pickup="@isPickupOption.ToString().ToLower()"
+                                           checked="@shippingMethod.Selected" />
                                     <label for="shippingoption_@(i)" class="method-content">
                                         <div class="method-info">
                                             <div class="method-name">@shippingMethod.Name</div>
@@ -54,7 +63,16 @@
 
                         <script asp-location="Footer">
                             $(function() {
-                                var lastSyncedOption = $('.method-grid-modern input[type="radio"]:checked').val();
+                                function formatCurrency(amount, currencyCode) {
+                                    try {
+                                        return new Intl.NumberFormat('en-GB', {
+                                            style: 'currency',
+                                            currency: currencyCode || 'GBP'
+                                        }).format(amount);
+                                    } catch (e) {
+                                        return '\u00A3' + Number(amount || 0).toFixed(2);
+                                    }
+                                }
 
                                 function syncShippingSelection() {
                                     $('.method-grid-modern .method-card-modern').each(function() {
@@ -64,42 +82,98 @@
                                     });
                                 }
 
-                                function refreshOrderTotalsForShippingOption(shippingOptionValue) {
-                                    if (!shippingOptionValue || shippingOptionValue === lastSyncedOption) {
-                                        return;
-                                    }
-                                    var previousOption = lastSyncedOption;
-                                    lastSyncedOption = shippingOptionValue;
+                                function updateSummaryForCurrentSelection() {
+                                    var $totalInfo = $('.order-summary .total-info, .total-info').first();
+                                    if ($totalInfo.length === 0) return;
 
-                                    var postData = { shippingoption: shippingOptionValue };
-                                    addAntiForgeryToken(postData);
+                                    var baseTotalRaw = $totalInfo.attr('data-total-excl-shipping');
+                                    var baseTotal = parseFloat(baseTotalRaw);
+                                    if (isNaN(baseTotal)) return;
 
-                                    $.ajax({
-                                        cache: false,
-                                        url: '@Url.Action("UpdateShippingMethodOrderTotals", "Checkout")?.ToLowerInvariant()',
-                                        type: 'POST',
-                                        data: postData,
-                                        success: function(response) {
-                                            if (response && response.success && response.ordertotalssectionhtml) {
-                                                $('.order-summary .total-info, .total-info').first().replaceWith(response.ordertotalssectionhtml);
-                                                if (typeof window.updateSpendMoreMessage === 'function') {
-                                                    window.updateSpendMoreMessage();
-                                                } else {
-                                                    $(document).trigger('ordertotals:updated');
-                                                }
-                                            } else {
-                                                lastSyncedOption = previousOption;
-                                            }
-                                        },
-                                        error: function() {
-                                            lastSyncedOption = previousOption;
+                                    var currencyCode = ($totalInfo.attr('data-currency-code') || 'GBP').trim() || 'GBP';
+                                    var isPickupCheckboxChecked = $('#PickupInStore').is(':checked');
+                                    var rate = NaN;
+                                    var selectedName = '';
+                                    var isPickup = false;
+
+                                    if (isPickupCheckboxChecked) {
+                                        isPickup = true;
+                                        var $pickupSelect = $('#pickup-points-select');
+                                        if ($pickupSelect.length > 0) {
+                                            var $selectedOpt = $pickupSelect.find('option:selected');
+                                            rate = parseFloat($selectedOpt.attr('data-pickup-rate'));
+                                            selectedName = $selectedOpt.attr('data-pickup-name') || '';
+                                        } else {
+                                            var $singlePickup = $('#pickup-points-id');
+                                            rate = parseFloat($singlePickup.attr('data-pickup-rate'));
+                                            selectedName = $singlePickup.attr('data-pickup-name') || '';
                                         }
-                                    });
+                                        if (isNaN(rate)) rate = 0;
+                                    } else {
+                                        var $checked = $('.method-grid-modern input[name="shippingoption"]:checked').first();
+                                        if ($checked.length === 0) return;
+                                        rate = parseFloat($checked.attr('data-shipping-rate'));
+                                        selectedName = $checked.attr('data-shipping-name') || '';
+                                        isPickup = $checked.attr('data-is-pickup') === 'true';
+                                    }
+
+                                    if (isNaN(rate)) return;
+
+                                    var newTotal = Math.round((baseTotal + rate) * 100) / 100;
+                                    var shippingText = rate <= 0 ? 'Free' : formatCurrency(rate, currencyCode);
+                                    var totalText = formatCurrency(newTotal, currencyCode);
+
+                                    var $shippingRow = $totalInfo.find('tr.shipping-cost').first();
+                                    if ($shippingRow.length > 0) {
+                                        $shippingRow.find('.cart-total-right')
+                                            .empty()
+                                            .append($('<span class="value-summary"></span>').text(shippingText));
+
+                                        var $methodLabel = $shippingRow.find('.cart-total-left .selected-shipping-method');
+                                        if (selectedName) {
+                                            var formattedMethod = '(' + selectedName + ')';
+                                            if ($methodLabel.length > 0) {
+                                                $methodLabel.text(formattedMethod);
+                                            } else {
+                                                $shippingRow.find('.cart-total-left')
+                                                    .append(' ')
+                                                    .append($('<span class="selected-shipping-method"></span>').text(formattedMethod));
+                                            }
+                                        } else if ($methodLabel.length > 0) {
+                                            $methodLabel.remove();
+                                        }
+                                    }
+
+                                    var $totalRow = $totalInfo.find('tr.order-total').first();
+                                    if ($totalRow.length > 0) {
+                                        $totalRow.find('.cart-total-right')
+                                            .empty()
+                                            .append($('<span class="value-summary"></span>').text(totalText));
+                                    }
+
+                                    // Keep spend-more banner metadata in sync with current selection without saving server-side
+                                    $totalInfo.attr('data-is-pickup-in-store', isPickup ? 'true' : 'false');
+                                    var eligibleMethodsRaw = ($totalInfo.attr('data-free-shipping-methods') || '').trim();
+                                    if (isPickup) {
+                                        $totalInfo.attr('data-selected-shipping-eligible', 'false');
+                                    } else if (eligibleMethodsRaw) {
+                                        var eligibleList = eligibleMethodsRaw.split(',').map(function(s) { return s.trim().toLowerCase(); }).filter(Boolean);
+                                        var isEligible = eligibleList.indexOf(selectedName.trim().toLowerCase()) !== -1;
+                                        $totalInfo.attr('data-selected-shipping-eligible', isEligible ? 'true' : 'false');
+                                    } else {
+                                        $totalInfo.attr('data-selected-shipping-eligible', 'true');
+                                    }
+
+                                    if (typeof window.updateSpendMoreMessage === 'function') {
+                                        window.updateSpendMoreMessage();
+                                    } else {
+                                        $(document).trigger('ordertotals:updated');
+                                    }
                                 }
 
                                 $('.method-grid-modern').on('change', 'input[type="radio"]', function() {
                                     syncShippingSelection();
-                                    refreshOrderTotalsForShippingOption($(this).val());
+                                    updateSummaryForCurrentSelection();
                                 });
 
                                 $('.method-grid-modern').on('click', '.method-card-modern', function(e) {
@@ -112,7 +186,25 @@
                                     }
                                 });
 
+                                $(document).on('checkout_toggle_pickup_in_store', function(e) {
+                                    if (e.checked) {
+                                        $('.method-grid-modern').hide();
+                                    } else {
+                                        $('.method-grid-modern').show();
+                                    }
+                                    updateSummaryForCurrentSelection();
+                                });
+
+                                $('#pickup-points-select').on('change', function() {
+                                    updateSummaryForCurrentSelection();
+                                });
+
+                                if ($('#PickupInStore').is(':checked')) {
+                                    $('.method-grid-modern').hide();
+                                }
+
                                 syncShippingSelection();
+                                updateSummaryForCurrentSelection();
                             });
                         </script>
 

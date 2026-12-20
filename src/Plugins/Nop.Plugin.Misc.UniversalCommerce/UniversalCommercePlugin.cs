@@ -31,6 +31,7 @@ public class UniversalCommercePlugin : BasePlugin
             ["Plugins.Misc.UniversalCommerce.Fields.Enabled"] = "Enable Google Agentic Commerce (UCP)",
             ["Plugins.Misc.UniversalCommerce.Fields.ProtocolVersion"] = "UCP Protocol Version (YYYY-MM-DD, e.g. 2026-08-25)",
             ["Plugins.Misc.UniversalCommerce.Fields.CartExpirationHours"] = "Cart Session Expiration (Hours)",
+            ["Plugins.Misc.UniversalCommerce.Fields.PublicSigningKeysJson"] = "Public Signing Keys (JWK JSON Array, Optional)",
             ["Plugins.Misc.UniversalCommerce.Fields.PermitLimit"] = "Rate Limit (Permits per Window)",
             ["Plugins.Misc.UniversalCommerce.Fields.WindowInSeconds"] = "Rate Limit Window (Seconds)",
             ["Plugins.Misc.UniversalCommerce.Fields.QueueLimit"] = "Rate Limit Queue Size"

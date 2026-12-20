@@ -571,6 +571,7 @@
   align-items: center;
   margin-bottom: 25px;
   gap: 15px;
+  scroll-margin-top: 140px;
 }
 
 .enter-address-modern label {
@@ -580,13 +581,15 @@
 }
 
 .enter-address-modern input,
-.enter-address-modern select {
+.enter-address-modern select,
+.enter-address-modern textarea {
   flex: 1;
   min-width: 250px;
   padding: 12px 15px;
   border: 1px solid #ddd;
   border-radius: 6px;
   transition: border-color 0.2s;
+  scroll-margin-top: 140px;
 }
 
 .enter-address-modern input:focus,
@@ -622,6 +625,7 @@
   margin-bottom: 24px;
   color: #9b2c2c;
   text-align: left;
+  scroll-margin-top: 140px;
 }
 
 .checkout-validation-summary-title {

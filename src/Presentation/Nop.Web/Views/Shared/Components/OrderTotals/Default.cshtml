@@ -4,7 +4,9 @@
      data-free-shipping-enabled="@Model.FreeShippingOverXEnabled.ToString().ToLower()"
      data-free-shipping-value="@Model.FreeShippingOverXValue.ToString(System.Globalization.CultureInfo.InvariantCulture)"
      data-free-shipping-methods="@string.Join(", ", Model.FreeShippingOverXMethodNames)"
-     data-selected-shipping-eligible="@Model.IsSelectedShippingEligibleForFreeShipping.ToString().ToLower()">
+     data-selected-shipping-eligible="@Model.IsSelectedShippingEligibleForFreeShipping.ToString().ToLower()"
+     data-total-excl-shipping="@(Model.TotalExclShippingValue.HasValue ? Model.TotalExclShippingValue.Value.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) : "")"
+     data-currency-code="@(string.IsNullOrEmpty(Model.CurrencyCode) ? "GBP" : Model.CurrencyCode)">
     <table class="cart-total">
         <tbody>
             <tr class="order-subtotal">
@@ -36,7 +38,7 @@
                             <span class="selected-shipping-method">@T("ShoppingCart.Totals.Shipping.Method", Model.SelectedShippingMethod)</span>
                         }
                     </td>
-                    <td class="cart-total-right">
+                    <td class="cart-total-right" aria-live="polite">
                         @if (Model.RequiresShipping)
                         {
                             if (!string.IsNullOrEmpty(Model.Shipping))
@@ -138,7 +140,7 @@
                 <td class="cart-total-left">
                     <label>@T("ShoppingCart.Totals.OrderTotal"):</label>
                 </td>
-                <td class="cart-total-right">
+                <td class="cart-total-right" aria-live="polite">
                     @if (!string.IsNullOrEmpty(Model.OrderTotal))
                     {
                         <span class="value-summary"><strong>@Model.OrderTotal</strong></span>

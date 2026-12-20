@@ -155,6 +155,48 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
 
             Assert.Equal("*", _controller.Response.Headers["Access-Control-Allow-Origin"]);
             Assert.Equal("public, max-age=3600", _controller.Response.Headers["Cache-Control"]);
+            Assert.False(manifest.ContainsKey("keys"));
+        }
+
+        [Fact]
+        public void GetManifest_SupportsBothGetAndHead()
+        {
+            var method = typeof(UcpApiController).GetMethod(nameof(UcpApiController.GetManifest));
+            Assert.NotNull(method);
+            Assert.Single(method!.GetCustomAttributes(typeof(HttpGetAttribute), true));
+            Assert.Single(method.GetCustomAttributes(typeof(HttpHeadAttribute), true));
+        }
+
+        [Fact]
+        public async Task GetManifest_IncludesTopLevelKeys_WhenValidPublicJwkConfigured()
+        {
+            _ucpSettings.PublicSigningKeysJson = """[{"kty":"EC","crv":"P-256","kid":"rcc-2026-01","use":"sig","alg":"ES256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}]""";
+
+            var result = await _controller.GetManifest() as JsonResult;
+
+            Assert.NotNull(result);
+            var manifest = Assert.IsType<Dictionary<string, object>>(result!.Value);
+            Assert.True(manifest.ContainsKey("keys"));
+            Assert.False(manifest.ContainsKey("signing_keys"));
+            var keys = Assert.IsType<List<Dictionary<string, object>>>(manifest["keys"]);
+            var key = Assert.Single(keys);
+            Assert.Equal("rcc-2026-01", key["kid"]);
+            Assert.Equal("EC", key["kty"]);
+        }
+
+        [Fact]
+        public async Task GetManifest_OmitsKeys_WhenPrivateKeyParameterPresentOrJsonInvalid()
+        {
+            // Must reject any JWK containing private key parameter "d"
+            _ucpSettings.PublicSigningKeysJson = """[{"kty":"EC","crv":"P-256","kid":"leaked","x":"abc","y":"def","d":"PRIVATE_SECRET"}]""";
+            var resultWithPrivate = await _controller.GetManifest() as JsonResult;
+            var manifestWithPrivate = Assert.IsType<Dictionary<string, object>>(resultWithPrivate!.Value);
+            Assert.False(manifestWithPrivate.ContainsKey("keys"));
+
+            _ucpSettings.PublicSigningKeysJson = "not-valid-json";
+            var resultInvalid = await _controller.GetManifest() as JsonResult;
+            var manifestInvalid = Assert.IsType<Dictionary<string, object>>(resultInvalid!.Value);
+            Assert.False(manifestInvalid.ContainsKey("keys"));
         }
 
         [Fact]

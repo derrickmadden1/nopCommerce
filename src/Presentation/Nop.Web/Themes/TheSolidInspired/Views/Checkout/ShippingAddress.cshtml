@@ -211,16 +211,56 @@
             return items;
         }
 
+        function syncFieldAriaAttributes(items) {
+            var invalidFieldIds = {};
+            $.each(items || [], function (_, item) {
+                if (item.$field && item.$field.length > 0) {
+                    var el = item.$field[0];
+                    var key = el.id || el.name;
+                    if (key) invalidFieldIds[key] = true;
+                    item.$field.attr('aria-invalid', 'true');
+
+                    var fieldName = item.$field.attr('name');
+                    var $errSpan = fieldName
+                        ? $form.find('[data-valmsg-for="' + fieldName.replace(/"/g, '\\"') + '"]').first()
+                        : item.$field.closest('.inputs').find('.field-validation-error').first();
+                    if ($errSpan.length > 0) {
+                        var errId = $errSpan.attr('id');
+                        if (!errId) {
+                            errId = (el.id || fieldName || 'field').replace(/[^a-zA-Z0-9_-]/g, '_') + '-validation-error';
+                            $errSpan.attr('id', errId);
+                        }
+                        var existingDescribedBy = (item.$field.attr('aria-describedby') || '').split(/\s+/).filter(Boolean);
+                        if (existingDescribedBy.indexOf(errId) === -1) {
+                            existingDescribedBy.push(errId);
+                            item.$field.attr('aria-describedby', existingDescribedBy.join(' '));
+                        }
+                    }
+                }
+            });
+
+            $form.find('input, select, textarea').each(function () {
+                var $f = $(this);
+                var key = this.id || this.name;
+                if (key && !invalidFieldIds[key] && $f.attr('aria-invalid') === 'true') {
+                    $f.removeAttr('aria-invalid');
+                }
+            });
+        }
+
         function renderErrorSummary(items, shouldScroll) {
+            syncFieldAriaAttributes(items);
+
             if (!items || items.length === 0) {
                 $summary.hide().empty();
                 return;
             }
 
             $summary.empty();
+            var countLabel = items.length === 1 ? '1 shipping detail' : (items.length + ' shipping details');
             var $title = $('<div class="checkout-validation-summary-title"></div>')
                 .append($('<svg class="icon-svg" viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" d="M256 512a256 256 0 1 1 0-512 256 256 0 1 1 0 512zm0-192a32 32 0 1 0 0 64 32 32 0 1 0 0-64zm0-192c-18.2 0-32.7 15.5-31.4 33.7l7.4 104c.9 12.6 11.4 22.3 23.9 22.3 12.6 0 23-9.7 23.9-22.3l7.4-104c1.3-18.2-13.1-33.7-31.4-33.7z"/></svg>'))
-                .append($('<span></span>').text('Please check the highlighted shipping details before continuing:'));
+                .append($('<span></span>').text('Please check ' + countLabel + ' before continuing:'));
             var $list = $('<ul></ul>');
 
             var $firstField = null;

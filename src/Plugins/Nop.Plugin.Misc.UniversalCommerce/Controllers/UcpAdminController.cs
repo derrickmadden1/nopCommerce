@@ -38,6 +38,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
                 Enabled = _ucpSettings.Enabled,
                 ProtocolVersion = _ucpSettings.GetEffectiveProtocolVersion(),
                 CartExpirationHours = _ucpSettings.CartExpirationHours > 0 ? _ucpSettings.CartExpirationHours : 24,
+                PublicSigningKeysJson = _ucpSettings.PublicSigningKeysJson,
                 PermitLimit = _ucpSettings.PermitLimit,
                 WindowInSeconds = _ucpSettings.WindowInSeconds,
                 QueueLimit = _ucpSettings.QueueLimit
@@ -51,12 +52,20 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
         {
             if (!ModelState.IsValid) return Configure();
 
+            var rawKeysJson = model.PublicSigningKeysJson?.Trim() ?? string.Empty;
+            if (!string.IsNullOrEmpty(rawKeysJson) && UcpApiController.TryParsePublicKeys(rawKeysJson) == null)
+            {
+                _notificationService.ErrorNotification("Public Signing Keys must be a valid JSON array of public JWK objects (containing 'kty' and 'kid', and never a private 'd' parameter).");
+                return View("~/Plugins/Misc.UniversalCommerce/Views/Configure.cshtml", model);
+            }
+
             // Map UI updates back onto the persistent settings instance
             _ucpSettings.Enabled = model.Enabled;
             _ucpSettings.ProtocolVersion = string.IsNullOrWhiteSpace(model.ProtocolVersion)
                 ? UcpSettings.DefaultProtocolVersion
                 : model.ProtocolVersion.Trim();
             _ucpSettings.CartExpirationHours = model.CartExpirationHours > 0 ? model.CartExpirationHours : 24;
+            _ucpSettings.PublicSigningKeysJson = rawKeysJson;
             _ucpSettings.PermitLimit = model.PermitLimit;
             _ucpSettings.WindowInSeconds = model.WindowInSeconds;
             _ucpSettings.QueueLimit = model.QueueLimit;

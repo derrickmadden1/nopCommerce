@@ -32,6 +32,13 @@ namespace Nop.Plugin.Widgets.AgentSearch.Controllers
                         rel = "service-desc",
                         href = $"{host}/.well-known/openapi-agent-search.json",
                         type = "application/openapi+json"
+                    },
+                    new
+                    {
+                        anchor = $"{host}/api/ucp/v1",
+                        rel = "service-meta",
+                        href = $"{host}/.well-known/ucp",
+                        type = "application/json"
                     }
                 }
             };
@@ -120,7 +127,8 @@ namespace Nop.Plugin.Widgets.AgentSearch.Controllers
                     search = $"{host}/api/agent/search",
                     openapi = $"{host}/.well-known/openapi-agent-search.json",
                     apiCatalog = $"{host}/.well-known/api-catalog",
-                    poppy = $"{host}/.well-known/poppy.json"
+                    poppy = $"{host}/.well-known/poppy.json",
+                    ucp = $"{host}/.well-known/ucp"
                 }
             };
 

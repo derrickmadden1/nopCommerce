@@ -204,6 +204,7 @@ public partial class CheckoutModelFactory : ICheckoutModelFactory
                     var (rateBase, _) = await _taxService.GetShippingPriceAsync(shippingTotal, customer);
                     var rate = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(rateBase, currentCurrency);
                     pickupPointModel.PickupFee = await _priceFormatter.FormatShippingPriceAsync(rate, true);
+                    pickupPointModel.PickupFeeValue = rate;
 
                     return pickupPointModel;
                 }).ToListAsync();

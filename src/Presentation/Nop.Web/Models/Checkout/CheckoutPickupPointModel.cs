@@ -1,4 +1,4 @@
-﻿using Nop.Web.Framework.Models;
+using Nop.Web.Framework.Models;
 
 namespace Nop.Web.Models.Checkout;
 
@@ -29,6 +29,8 @@ public partial record CheckoutPickupPointModel : BaseNopModel
     public decimal? Longitude { get; set; }
 
     public string PickupFee { get; set; }
+
+    public decimal PickupFeeValue { get; set; }
 
     public string OpeningHours { get; set; }
 
