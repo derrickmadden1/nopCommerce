@@ -130,7 +130,9 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
 
             var ucp = Assert.IsType<Dictionary<string, object>>(manifest["ucp"]);
             Assert.Equal("2026-08-25", ucp["version"]);
-            Assert.False(ucp.ContainsKey("payment_handlers"));
+            Assert.True(ucp.ContainsKey("payment_handlers"));
+            var paymentHandlers = Assert.IsType<Dictionary<string, object>>(ucp["payment_handlers"]);
+            Assert.Empty(paymentHandlers);
 
             var services = Assert.IsType<Dictionary<string, object>>(ucp["services"]);
             var shoppingServices = Assert.IsType<Dictionary<string, object>[]>(services["dev.ucp.shopping"]);
