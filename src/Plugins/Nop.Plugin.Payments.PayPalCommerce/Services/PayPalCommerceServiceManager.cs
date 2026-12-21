@@ -693,10 +693,13 @@ public class PayPalCommerceServiceManager
         if (address is null || string.IsNullOrEmpty(address.CountryCode))
             return null;
 
+        var isPlaceholderAddress = IsPartialShippingAddressPlaceholder(shippingAddress);
         var shipping = new Shipping
         {
-            Name = new() { FullName = CommonHelper.EnsureMaximumLength(fullName, 300), },
-            Address = address
+            Name = !string.IsNullOrWhiteSpace(fullName)
+                ? new() { FullName = CommonHelper.EnsureMaximumLength(fullName, 300) }
+                : null,
+            Address = isPlaceholderAddress ? null : address
         };
 
         if (details.Placement == ButtonPlacement.PaymentMethod && !isApplePay)
@@ -737,7 +740,7 @@ public class PayPalCommerceServiceManager
 
             //if the shipping option type is set to PICKUP, then the full name should start with S2S meaning ship to store (for example, S2S My Store)
             if (details.IsPickup && details.PickupPoint is not null)
-                shipping.Name.FullName = $"S2S {details.PickupPoint.Name}";
+                shipping.Name = new() { FullName = CommonHelper.EnsureMaximumLength($"S2S {details.PickupPoint.Name}", 300) };
         }
         details.ShippingOption = selectedShippingOption;
 
@@ -988,7 +991,7 @@ public class PayPalCommerceServiceManager
             });
         }
 
-        if (purchaseUnit.Shipping?.Name is not null)
+        if (!string.IsNullOrWhiteSpace(purchaseUnit.Shipping?.Name?.FullName))
         {
             var op = existingPurchaseUnit?.Shipping?.Name is not null ? PatchOpType.REPLACE : PatchOpType.ADD;
             patches.Add(new()
@@ -998,7 +1001,8 @@ public class PayPalCommerceServiceManager
                 Value = purchaseUnit.Shipping.Name
             });
         }
-        if (purchaseUnit.Shipping?.Address is not null)
+        if (purchaseUnit.Shipping?.Address is not null &&
+            !string.Equals(purchaseUnit.Shipping.Address.AddressLine1, PartialShippingAddressPlaceholder, StringComparison.OrdinalIgnoreCase))
         {
             var op = existingPurchaseUnit?.Shipping?.Address is not null ? PatchOpType.REPLACE : PatchOpType.ADD;
             patches.Add(new()
@@ -2028,9 +2032,18 @@ public class PayPalCommerceServiceManager
                 },
             };
 
+            //during PayPal shipping callbacks, PayPal owns the buyer's shipping address and name;
+            //only patch shipping options/type (and S2S name for store pickup) so we don't overwrite the buyer's entered address
+            var patchShipping = new Shipping
+            {
+                Name = details.IsPickup && details.PickupPoint is not null ? shipping.Name : null,
+                Options = shipping.Options,
+                Type = shipping.Type
+            };
+
             var patches = PreparePatches(new()
             {
-                Shipping = shipping,
+                Shipping = patchShipping,
                 Items = items,
                 Amount = orderAmount,
                 SupplementaryData = new() { Card = cardData }
