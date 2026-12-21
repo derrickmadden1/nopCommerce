@@ -1696,30 +1696,46 @@ else
     function shippingAddressChangeCallback(data, actions) {
         //shipping address was changed on the PayPal's side, we should update it here as well
         if (!isPaymentMethodPage) {
+            var addressError = data && data.errors ? data.errors.ADDRESS_ERROR : undefined;
             var postData = {
                 orderId: data.orderID ?? data.orderId,
                 paymentId: data.paymentID,
                 paymentToken: data.paymentToken,
-                addressCity: data.shippingAddress.city,
-                addressState: data.shippingAddress.state,
-                addressCountryCode: data.shippingAddress.countryCode,
-                addressPostalCode: data.shippingAddress.postalCode
+                addressCity: data.shippingAddress?.city,
+                addressState: data.shippingAddress?.state,
+                addressCountryCode: data.shippingAddress?.countryCode,
+                addressPostalCode: data.shippingAddress?.postalCode
             };
             addAntiForgeryToken(postData);
-            $.ajax({
-                async: false,
-                type: 'POST',
-                url: '@(Url.Action("UpdateOrderShipping", "PayPalCommercePublic"))',
-                data: postData,
-                success: function (data, textStatus, jqXHR) {
-                    if (data.error) {
-                        return actions && typeof actions.reject === 'function' ? actions.reject(data.errors.ADDRESS_ERROR) : Promise.reject(data.errors?.ADDRESS_ERROR);
+            return new Promise(function (resolve, reject) {
+                $.ajax({
+                    cache: false,
+                    type: 'POST',
+                    url: '@(Url.Action("UpdateOrderShipping", "PayPalCommercePublic"))',
+                    data: postData,
+                    success: function (response, textStatus, jqXHR) {
+                        if (response && response.error) {
+                            if (actions && typeof actions.reject === 'function') {
+                                resolve(actions.reject(addressError));
+                            } else {
+                                reject(addressError);
+                            }
+                            return;
+                        }
+                        if (actions && typeof actions.resolve === 'function') {
+                            resolve(actions.resolve());
+                        } else {
+                            resolve();
+                        }
+                    },
+                    error: function (jqXHR, textStatus, errorThrown) {
+                        if (actions && typeof actions.reject === 'function') {
+                            resolve(actions.reject(addressError));
+                        } else {
+                            reject(addressError);
+                        }
                     }
-                    return actions && typeof actions.resolve === 'function' ? actions.resolve() : Promise.resolve();
-                },
-                error: function (jqXHR, textStatus, errorThrown) {
-                    return actions && typeof actions.reject === 'function' ? actions.reject(data.errors.ADDRESS_ERROR) : Promise.reject(data.errors?.ADDRESS_ERROR);
-                }
+                });
             });
         } else {
             return actions && typeof actions.resolve === 'function' ? actions.resolve() : Promise.resolve();
@@ -1729,31 +1745,47 @@ else
     function shippingOptionsChangeCallback(data, actions) {
         //shipping option was selected on the PayPal's side, we should update it here as well
         if (!isPaymentMethodPage) {
+            var methodUnavailable = data && data.errors ? data.errors.METHOD_UNAVAILABLE : undefined;
             var postData = {
                 orderId: data.orderID ?? data.orderId,
                 paymentId: data.paymentID,
                 paymentToken: data.paymentToken,
-                optionId: data.selectedShippingOption.id,
-                optionType: data.selectedShippingOption.type,
-                optionLabel: data.selectedShippingOption.label,
-                optionSelected: data.selectedShippingOption.selected,
-                optionAmount: data.selectedShippingOption.amount.value
+                optionId: data.selectedShippingOption?.id,
+                optionType: data.selectedShippingOption?.type,
+                optionLabel: data.selectedShippingOption?.label,
+                optionSelected: data.selectedShippingOption?.selected,
+                optionAmount: data.selectedShippingOption?.amount?.value
             };
             addAntiForgeryToken(postData);
-            $.ajax({
-                async: false,
-                type: 'POST',
-                url: '@(Url.Action("UpdateOrderShipping", "PayPalCommercePublic"))',
-                data: postData,
-                success: function (data, textStatus, jqXHR) {
-                    if (data.error) {
-                        return actions && typeof actions.reject === 'function' ? actions.reject(data.errors.METHOD_UNAVAILABLE) : Promise.reject(data.errors?.METHOD_UNAVAILABLE);
+            return new Promise(function (resolve, reject) {
+                $.ajax({
+                    cache: false,
+                    type: 'POST',
+                    url: '@(Url.Action("UpdateOrderShipping", "PayPalCommercePublic"))',
+                    data: postData,
+                    success: function (response, textStatus, jqXHR) {
+                        if (response && response.error) {
+                            if (actions && typeof actions.reject === 'function') {
+                                resolve(actions.reject(methodUnavailable));
+                            } else {
+                                reject(methodUnavailable);
+                            }
+                            return;
+                        }
+                        if (actions && typeof actions.resolve === 'function') {
+                            resolve(actions.resolve());
+                        } else {
+                            resolve();
+                        }
+                    },
+                    error: function (jqXHR, textStatus, errorThrown) {
+                        if (actions && typeof actions.reject === 'function') {
+                            resolve(actions.reject(methodUnavailable));
+                        } else {
+                            reject(methodUnavailable);
+                        }
                     }
-                    return actions && typeof actions.resolve === 'function' ? actions.resolve() : Promise.resolve();
-                },
-                error: function (jqXHR, textStatus, errorThrown) {
-                    return actions && typeof actions.reject === 'function' ? actions.reject(data.errors.METHOD_UNAVAILABLE) : Promise.reject(data.errors?.METHOD_UNAVAILABLE);
-                }
+                });
             });
         } else {
             return actions && typeof actions.resolve === 'function' ? actions.resolve() : Promise.resolve();

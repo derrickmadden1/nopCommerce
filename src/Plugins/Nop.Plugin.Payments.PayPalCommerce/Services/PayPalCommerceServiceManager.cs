@@ -58,6 +58,8 @@ public class PayPalCommerceServiceManager
 {
     #region Fields
 
+    private const string PartialShippingAddressPlaceholder = "Not Provided Yet";
+
     private readonly CurrencySettings _currencySettings;
     private readonly CustomerSettings _customerSettings;
     private readonly IAddressService _addressService;
@@ -691,10 +693,13 @@ public class PayPalCommerceServiceManager
         if (address is null || string.IsNullOrEmpty(address.CountryCode))
             return null;
 
+        var isPlaceholderAddress = IsPartialShippingAddressPlaceholder(shippingAddress);
         var shipping = new Shipping
         {
-            Name = new() { FullName = CommonHelper.EnsureMaximumLength(fullName, 300), },
-            Address = address
+            Name = !string.IsNullOrWhiteSpace(fullName)
+                ? new() { FullName = CommonHelper.EnsureMaximumLength(fullName, 300) }
+                : null,
+            Address = isPlaceholderAddress ? null : address
         };
 
         if (details.Placement == ButtonPlacement.PaymentMethod && !isApplePay)
@@ -735,7 +740,7 @@ public class PayPalCommerceServiceManager
 
             //if the shipping option type is set to PICKUP, then the full name should start with S2S meaning ship to store (for example, S2S My Store)
             if (details.IsPickup && details.PickupPoint is not null)
-                shipping.Name.FullName = $"S2S {details.PickupPoint.Name}";
+                shipping.Name = new() { FullName = CommonHelper.EnsureMaximumLength($"S2S {details.PickupPoint.Name}", 300) };
         }
         details.ShippingOption = selectedShippingOption;
 
@@ -863,14 +868,14 @@ public class PayPalCommerceServiceManager
             var state = !string.IsNullOrEmpty(selectedAddress.State) 
                 ? await _stateProvinceService.GetStateProvinceByAbbreviationAsync(selectedAddress.State, country?.Id)
                 : null;
-            var newShippingAddress = await PrepareCustomerAddressAsync(details.Customer, new()
+            var newShippingAddress = await PreparePartialShippingAddressAsync(details.Customer, new()
             {
                 Email = email ?? details.Customer.Email,
                 City = selectedAddress.City,
                 StateProvinceId = state?.Id,
                 CountryId = country?.Id,
                 ZipPostalCode = selectedAddress.PostalCode,
-                Address1 = "Not Provided Yet" // Dummy address to satisfy real-time shipping providers during partial address callbacks
+                Address1 = PartialShippingAddressPlaceholder // Dummy address to satisfy real-time shipping providers during partial address callbacks
             });
             if (newShippingAddress.Id != details.Customer.ShippingAddressId)
             {
@@ -986,7 +991,7 @@ public class PayPalCommerceServiceManager
             });
         }
 
-        if (purchaseUnit.Shipping?.Name is not null)
+        if (!string.IsNullOrWhiteSpace(purchaseUnit.Shipping?.Name?.FullName))
         {
             var op = existingPurchaseUnit?.Shipping?.Name is not null ? PatchOpType.REPLACE : PatchOpType.ADD;
             patches.Add(new()
@@ -996,7 +1001,8 @@ public class PayPalCommerceServiceManager
                 Value = purchaseUnit.Shipping.Name
             });
         }
-        if (purchaseUnit.Shipping?.Address is not null)
+        if (purchaseUnit.Shipping?.Address is not null &&
+            !string.Equals(purchaseUnit.Shipping.Address.AddressLine1, PartialShippingAddressPlaceholder, StringComparison.OrdinalIgnoreCase))
         {
             var op = existingPurchaseUnit?.Shipping?.Address is not null ? PatchOpType.REPLACE : PatchOpType.ADD;
             patches.Add(new()
@@ -1070,6 +1076,50 @@ public class PayPalCommerceServiceManager
         await _customerService.InsertCustomerAddressAsync(customer, newAddress);
 
         return newAddress;
+    }
+
+    private static bool IsPartialShippingAddressPlaceholder(NopAddress address)
+    {
+        return address is not null &&
+            string.Equals(address.Address1, PartialShippingAddressPlaceholder, StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrEmpty(address.FirstName) &&
+            string.IsNullOrEmpty(address.LastName);
+    }
+
+    private async Task<NopAddress> PreparePartialShippingAddressAsync(Customer customer, NopAddress partialAddress)
+    {
+        var customerAddresses = await _customerService.GetAddressesByCustomerIdAsync(customer.Id);
+        var placeholder = customerAddresses.FirstOrDefault(IsPartialShippingAddressPlaceholder);
+        if (placeholder is not null)
+        {
+            placeholder.Email = partialAddress.Email;
+            placeholder.City = partialAddress.City;
+            placeholder.StateProvinceId = partialAddress.StateProvinceId;
+            placeholder.CountryId = partialAddress.CountryId;
+            placeholder.ZipPostalCode = partialAddress.ZipPostalCode;
+            placeholder.Address1 = PartialShippingAddressPlaceholder;
+
+            await _addressService.UpdateAddressAsync(placeholder);
+            return placeholder;
+        }
+
+        return await PrepareCustomerAddressAsync(customer, partialAddress);
+    }
+
+    private async Task CleanupPartialShippingAddressesAsync(Customer customer)
+    {
+        var customerAddresses = await _customerService.GetAddressesByCustomerIdAsync(customer.Id);
+        var unusedPlaceholders = customerAddresses
+            .Where(address => IsPartialShippingAddressPlaceholder(address) &&
+                address.Id != customer.ShippingAddressId &&
+                address.Id != customer.BillingAddressId)
+            .ToList();
+
+        foreach (var placeholder in unusedPlaceholders)
+        {
+            await _customerService.RemoveCustomerAddressAsync(customer, placeholder);
+            await _addressService.DeleteAddressAsync(placeholder);
+        }
     }
 
     /// <summary>
@@ -1503,7 +1553,7 @@ public class PayPalCommerceServiceManager
             var store = await _storeContext.GetCurrentStoreAsync();
             var cart = await _shoppingCartService.GetShoppingCartAsync(customer, ShoppingCartType.ShoppingCart, store.Id);
             if (!cart.Any())
-                throw new NopException("Shopping cart is empty");
+                return new List<string> { "Shopping cart is empty" };
 
             await _shoppingCartService.ResetCheckoutDataAsync(customer, store.Id, clearShippingMethod: false);
 
@@ -1982,9 +2032,18 @@ public class PayPalCommerceServiceManager
                 },
             };
 
+            //during PayPal shipping callbacks, PayPal owns the buyer's shipping address and name;
+            //only patch shipping options/type (and S2S name for store pickup) so we don't overwrite the buyer's entered address
+            var patchShipping = new Shipping
+            {
+                Name = details.IsPickup && details.PickupPoint is not null ? shipping.Name : null,
+                Options = shipping.Options,
+                Type = shipping.Type
+            };
+
             var patches = PreparePatches(new()
             {
-                Shipping = shipping,
+                Shipping = patchShipping,
                 Items = items,
                 Amount = orderAmount,
                 SupplementaryData = new() { Card = cardData }
@@ -2239,6 +2298,7 @@ public class PayPalCommerceServiceManager
             }
 
             await _customerService.UpdateCustomerAsync(customer);
+            await CleanupPartialShippingAddressesAsync(customer);
 
             //place order immediately, if the appropriate setting is enabled
             if (placement == ButtonPlacement.PaymentMethod)
