@@ -58,6 +58,8 @@ public class PayPalCommerceServiceManager
 {
     #region Fields
 
+    private const string PartialShippingAddressPlaceholder = "Not Provided Yet";
+
     private readonly CurrencySettings _currencySettings;
     private readonly CustomerSettings _customerSettings;
     private readonly IAddressService _addressService;
@@ -863,14 +865,14 @@ public class PayPalCommerceServiceManager
             var state = !string.IsNullOrEmpty(selectedAddress.State) 
                 ? await _stateProvinceService.GetStateProvinceByAbbreviationAsync(selectedAddress.State, country?.Id)
                 : null;
-            var newShippingAddress = await PrepareCustomerAddressAsync(details.Customer, new()
+            var newShippingAddress = await PreparePartialShippingAddressAsync(details.Customer, new()
             {
                 Email = email ?? details.Customer.Email,
                 City = selectedAddress.City,
                 StateProvinceId = state?.Id,
                 CountryId = country?.Id,
                 ZipPostalCode = selectedAddress.PostalCode,
-                Address1 = "Not Provided Yet" // Dummy address to satisfy real-time shipping providers during partial address callbacks
+                Address1 = PartialShippingAddressPlaceholder // Dummy address to satisfy real-time shipping providers during partial address callbacks
             });
             if (newShippingAddress.Id != details.Customer.ShippingAddressId)
             {
@@ -1070,6 +1072,50 @@ public class PayPalCommerceServiceManager
         await _customerService.InsertCustomerAddressAsync(customer, newAddress);
 
         return newAddress;
+    }
+
+    private static bool IsPartialShippingAddressPlaceholder(NopAddress address)
+    {
+        return address is not null &&
+            string.Equals(address.Address1, PartialShippingAddressPlaceholder, StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrEmpty(address.FirstName) &&
+            string.IsNullOrEmpty(address.LastName);
+    }
+
+    private async Task<NopAddress> PreparePartialShippingAddressAsync(Customer customer, NopAddress partialAddress)
+    {
+        var customerAddresses = await _customerService.GetAddressesByCustomerIdAsync(customer.Id);
+        var placeholder = customerAddresses.FirstOrDefault(IsPartialShippingAddressPlaceholder);
+        if (placeholder is not null)
+        {
+            placeholder.Email = partialAddress.Email;
+            placeholder.City = partialAddress.City;
+            placeholder.StateProvinceId = partialAddress.StateProvinceId;
+            placeholder.CountryId = partialAddress.CountryId;
+            placeholder.ZipPostalCode = partialAddress.ZipPostalCode;
+            placeholder.Address1 = PartialShippingAddressPlaceholder;
+
+            await _addressService.UpdateAddressAsync(placeholder);
+            return placeholder;
+        }
+
+        return await PrepareCustomerAddressAsync(customer, partialAddress);
+    }
+
+    private async Task CleanupPartialShippingAddressesAsync(Customer customer)
+    {
+        var customerAddresses = await _customerService.GetAddressesByCustomerIdAsync(customer.Id);
+        var unusedPlaceholders = customerAddresses
+            .Where(address => IsPartialShippingAddressPlaceholder(address) &&
+                address.Id != customer.ShippingAddressId &&
+                address.Id != customer.BillingAddressId)
+            .ToList();
+
+        foreach (var placeholder in unusedPlaceholders)
+        {
+            await _customerService.RemoveCustomerAddressAsync(customer, placeholder);
+            await _addressService.DeleteAddressAsync(placeholder);
+        }
     }
 
     /// <summary>
@@ -1503,7 +1549,7 @@ public class PayPalCommerceServiceManager
             var store = await _storeContext.GetCurrentStoreAsync();
             var cart = await _shoppingCartService.GetShoppingCartAsync(customer, ShoppingCartType.ShoppingCart, store.Id);
             if (!cart.Any())
-                throw new NopException("Shopping cart is empty");
+                return new List<string> { "Shopping cart is empty" };
 
             await _shoppingCartService.ResetCheckoutDataAsync(customer, store.Id, clearShippingMethod: false);
 
@@ -2239,6 +2285,7 @@ public class PayPalCommerceServiceManager
             }
 
             await _customerService.UpdateCustomerAsync(customer);
+            await CleanupPartialShippingAddressesAsync(customer);
 
             //place order immediately, if the appropriate setting is enabled
             if (placement == ButtonPlacement.PaymentMethod)
