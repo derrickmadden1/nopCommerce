@@ -3048,6 +3048,65 @@ public partial class WorkflowMessageService : IWorkflowMessageService
         }).ToListAsync();
     }
 
+    protected virtual bool IsDeliverableAbandonedCartEmail(string email)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+            return false;
+
+        var trimmed = email.Trim();
+        return CommonHelper.IsValidEmail(trimmed) &&
+            !trimmed.EndsWith("@noemail.com", StringComparison.OrdinalIgnoreCase);
+    }
+
+    protected virtual async Task<(string Email, string FirstName, string LastName, string FullName)> ResolveAbandonedCartContactAsync(Customer customer)
+    {
+        var email = IsDeliverableAbandonedCartEmail(customer.Email) ? customer.Email.Trim() : null;
+        var firstName = customer.FirstName?.Trim();
+        var lastName = customer.LastName?.Trim();
+        var fullName = (await _customerService.GetCustomerFullNameAsync(customer))?.Trim();
+
+        if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(firstName) || string.IsNullOrEmpty(fullName))
+        {
+            Address fallbackAddress = null;
+
+            if (customer.BillingAddressId.HasValue)
+            {
+                var billingAddress = await _addressService.GetAddressByIdAsync(customer.BillingAddressId.Value);
+                if (IsDeliverableAbandonedCartEmail(billingAddress?.Email))
+                    fallbackAddress = billingAddress;
+            }
+
+            if (fallbackAddress is null && customer.ShippingAddressId.HasValue)
+            {
+                var shippingAddress = await _addressService.GetAddressByIdAsync(customer.ShippingAddressId.Value);
+                if (IsDeliverableAbandonedCartEmail(shippingAddress?.Email))
+                    fallbackAddress = shippingAddress;
+            }
+
+            if (fallbackAddress is null)
+            {
+                var customerAddresses = await _customerService.GetAddressesByCustomerIdAsync(customer.Id);
+                fallbackAddress = customerAddresses
+                    .OrderByDescending(address => address.Id)
+                    .FirstOrDefault(address => IsDeliverableAbandonedCartEmail(address.Email));
+            }
+
+            if (fallbackAddress is not null)
+            {
+                if (string.IsNullOrEmpty(email))
+                    email = fallbackAddress.Email.Trim();
+                if (string.IsNullOrEmpty(firstName))
+                    firstName = fallbackAddress.FirstName?.Trim();
+                if (string.IsNullOrEmpty(lastName))
+                    lastName = fallbackAddress.LastName?.Trim();
+                if (string.IsNullOrEmpty(fullName))
+                    fullName = string.Join(" ", new[] { firstName, lastName }.Where(part => !string.IsNullOrWhiteSpace(part)));
+            }
+        }
+
+        return (email, firstName, lastName, fullName);
+    }
+
     /// <summary>
     /// Sends an abandoned cart follow up to a customer
     /// </summary>
@@ -3065,9 +3124,33 @@ public partial class WorkflowMessageService : IWorkflowMessageService
         ArgumentNullException.ThrowIfNull(cart);
         ArgumentException.ThrowIfNullOrEmpty(messageTemplateName);
 
+        var (toEmail, fallbackFirstName, fallbackLastName, toName) = await ResolveAbandonedCartContactAsync(customer);
+        if (string.IsNullOrEmpty(toEmail))
+            return new List<int>();
+
         //tokens
         var commonTokens = new List<Token>();
         await _messageTokenProvider.AddCustomerTokensAsync(commonTokens, customer);
+
+        static void applyFallbackToken(IList<Token> tokens, string key, string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return;
+
+            var existing = tokens.FirstOrDefault(token => string.Equals(token.Key, key, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null && !string.IsNullOrWhiteSpace(existing.Value?.ToString()))
+                return;
+
+            if (existing is not null)
+                tokens.Remove(existing);
+
+            tokens.Add(new Token(key, value));
+        }
+
+        applyFallbackToken(commonTokens, "Customer.Email", toEmail);
+        applyFallbackToken(commonTokens, "Customer.FirstName", fallbackFirstName);
+        applyFallbackToken(commonTokens, "Customer.LastName", fallbackLastName);
+        applyFallbackToken(commonTokens, "Customer.FullName", toName);
 
         var store = await _storeContext.GetCurrentStoreAsync();
         var languageId = await EnsureLanguageIsActiveAsync(customer.LanguageId ?? 0, store.Id);
@@ -3089,9 +3172,6 @@ public partial class WorkflowMessageService : IWorkflowMessageService
 
             //event notification
             await _eventPublisher.MessageTokensAddedAsync(messageTemplate, tokens);
-
-            var toEmail = customer.Email;
-            var toName = await _customerService.GetCustomerFullNameAsync(customer);
 
             return await SendNotificationAsync(messageTemplate, emailAccount, languageId, tokens, toEmail, toName, ignoreDelayBeforeSend: true);
         }).ToListAsync();
