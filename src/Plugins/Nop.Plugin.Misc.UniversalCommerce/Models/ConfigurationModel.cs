@@ -18,6 +18,10 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Models
         [NopResourceDisplayName("Plugins.Misc.UniversalCommerce.Fields.PublicSigningKeysJson")]
         public string? PublicSigningKeysJson { get; set; }
 
+        public bool HasPrivateSigningKey { get; set; }
+
+        public string? ActiveSigningKeyId { get; set; }
+
         [NopResourceDisplayName("Plugins.Misc.UniversalCommerce.Fields.PermitLimit")]
         public int PermitLimit { get; set; }
 

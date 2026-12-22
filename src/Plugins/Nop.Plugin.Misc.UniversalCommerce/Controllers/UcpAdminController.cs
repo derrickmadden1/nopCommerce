@@ -1,10 +1,13 @@
+using System;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Nop.Core.Configuration;
 using Nop.Plugin.Misc.UniversalCommerce.Domain;
+using Nop.Plugin.Misc.UniversalCommerce.Infrastructure;
 using Nop.Plugin.Misc.UniversalCommerce.Models;
 using Nop.Services.Messages;
 using Nop.Services.Configuration;
+using Nop.Services.Security;
 using Nop.Web.Framework;
 using Nop.Web.Framework.Controllers;
 using Nop.Web.Framework.Mvc.Filters;
@@ -18,15 +21,18 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
     {
         private readonly ISettingService _settingService;
         private readonly INotificationService _notificationService;
+        private readonly IEncryptionService _encryptionService;
         private readonly UcpSettings _ucpSettings;
 
         public UcpAdminController(
             ISettingService settingService,
             INotificationService notificationService,
+            IEncryptionService encryptionService,
             UcpSettings ucpSettings)
         {
             _settingService = settingService;
             _notificationService = notificationService;
+            _encryptionService = encryptionService;
             _ucpSettings = ucpSettings;
         }
 
@@ -39,6 +45,8 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
                 ProtocolVersion = _ucpSettings.GetEffectiveProtocolVersion(),
                 CartExpirationHours = _ucpSettings.CartExpirationHours > 0 ? _ucpSettings.CartExpirationHours : 24,
                 PublicSigningKeysJson = _ucpSettings.PublicSigningKeysJson,
+                HasPrivateSigningKey = !string.IsNullOrWhiteSpace(_ucpSettings.EncryptedSigningPrivateKeyPem),
+                ActiveSigningKeyId = _ucpSettings.ActiveSigningKeyId,
                 PermitLimit = _ucpSettings.PermitLimit,
                 WindowInSeconds = _ucpSettings.WindowInSeconds,
                 QueueLimit = _ucpSettings.QueueLimit
@@ -55,6 +63,8 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             var rawKeysJson = model.PublicSigningKeysJson?.Trim() ?? string.Empty;
             if (!string.IsNullOrEmpty(rawKeysJson) && UcpApiController.TryParsePublicKeys(rawKeysJson) == null)
             {
+                model.HasPrivateSigningKey = !string.IsNullOrWhiteSpace(_ucpSettings.EncryptedSigningPrivateKeyPem);
+                model.ActiveSigningKeyId = _ucpSettings.ActiveSigningKeyId;
                 _notificationService.ErrorNotification("Public Signing Keys must be a valid JSON array of public JWK objects (containing 'kty' and 'kid', and never a private 'd' parameter).");
                 return View("~/Plugins/Misc.UniversalCommerce/Views/Configure.cshtml", model);
             }
@@ -66,6 +76,12 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
                 : model.ProtocolVersion.Trim();
             _ucpSettings.CartExpirationHours = model.CartExpirationHours > 0 ? model.CartExpirationHours : 24;
             _ucpSettings.PublicSigningKeysJson = rawKeysJson;
+            if (string.IsNullOrEmpty(rawKeysJson))
+            {
+                _ucpSettings.EncryptedSigningPrivateKeyPem = string.Empty;
+                _ucpSettings.ActiveSigningKeyId = string.Empty;
+            }
+            _ucpSettings.ManifestLastModifiedUtc = DateTime.UtcNow;
             _ucpSettings.PermitLimit = model.PermitLimit;
             _ucpSettings.WindowInSeconds = model.WindowInSeconds;
             _ucpSettings.QueueLimit = model.QueueLimit;
@@ -74,6 +90,22 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             _notificationService.SuccessNotification("Google Universal Commerce configurations updated successfully.");
 
             return Configure();
+        }
+
+        [HttpPost]
+        public async Task<IActionResult> GenerateSigningKey()
+        {
+            var generated = UcpSigningKeyGenerator.GenerateEcP256KeyPair();
+
+            _ucpSettings.PublicSigningKeysJson = generated.PublicKeysJwkJson;
+            _ucpSettings.EncryptedSigningPrivateKeyPem = _encryptionService.EncryptText(generated.PrivateKeyPkcs8Pem);
+            _ucpSettings.ActiveSigningKeyId = generated.KeyId;
+            _ucpSettings.ManifestLastModifiedUtc = DateTime.UtcNow;
+
+            await _settingService.SaveSettingAsync(_ucpSettings);
+            _notificationService.SuccessNotification($"Generated new EC P-256 (ES256) signing keypair (kid: {generated.KeyId}). Public JWK is now published in /.well-known/ucp and the private key is stored encrypted.");
+
+            return RedirectToAction(nameof(Configure));
         }
     }
 }

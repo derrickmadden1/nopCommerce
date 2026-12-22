@@ -23,8 +23,28 @@
                 <div class="form-group row">
                     <div class="col-md-3"><nop-label asp-for="PublicSigningKeysJson" /></div>
                     <div class="col-md-9">
+                        <div class="mb-2 d-flex align-items-center" style="gap: 10px;">
+                            <button type="submit"
+                                    formaction="@Url.Action("GenerateSigningKey", "UcpAdmin")"
+                                    class="btn btn-outline-secondary btn-sm"
+                                    onclick="return @(Model.HasPrivateSigningKey || !string.IsNullOrWhiteSpace(Model.PublicSigningKeysJson) ? "confirm('Replace the existing UCP signing keypair with a newly generated EC P-256 keypair?')" : "true");">
+                                <i class="fas fa-key"></i> Generate EC P-256 Keypair
+                            </button>
+                            @if (Model.HasPrivateSigningKey && !string.IsNullOrWhiteSpace(Model.ActiveSigningKeyId))
+                            {
+                                <span class="badge badge-success">Active key stored (encrypted): @Model.ActiveSigningKeyId</span>
+                            }
+                            else if (!string.IsNullOrWhiteSpace(Model.PublicSigningKeysJson))
+                            {
+                                <span class="badge badge-info">External public JWK configured</span>
+                            }
+                            else
+                            {
+                                <span class="badge badge-secondary">No signing key configured</span>
+                            }
+                        </div>
                         <nop-textarea asp-for="PublicSigningKeysJson" />
-                        <small class="form-text text-muted">Optional JSON array of public JWK objects published under top-level <code>keys</code> in <code>/.well-known/ucp</code>. Leave empty if unused; never paste private key material (<code>d</code>).</small>
+                        <small class="form-text text-muted">Optional JSON array of public JWK objects published under top-level <code>keys</code> in <code>/.well-known/ucp</code>. Click <strong>Generate EC P-256 Keypair</strong> to generate and store an encrypted ES256 private key automatically, or paste an external public JWK array (never paste private key material <code>d</code>).</small>
                     </div>
                 </div>
             </div>

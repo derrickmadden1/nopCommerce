@@ -1,11 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Newtonsoft.Json;
 using Nop.Core;
 using Nop.Core.Domain.Catalog;
 using Nop.Core.Domain.Customers;
@@ -151,10 +155,21 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
                 manifest["keys"] = publicKeys;
             }
 
+            var manifestJson = JsonConvert.SerializeObject(manifest);
+            var etag = ComputeStrongETag(manifestJson);
+            var lastModifiedUtc = GetManifestLastModifiedUtc();
+
             Response.Headers["Access-Control-Allow-Origin"] = "*";
             Response.Headers["Cache-Control"] = "public, max-age=3600";
+            Response.Headers["ETag"] = etag;
+            Response.Headers["Last-Modified"] = lastModifiedUtc.ToString("R", CultureInfo.InvariantCulture);
 
-            return Json(manifest);
+            if (IsNotModified(etag, lastModifiedUtc))
+            {
+                return StatusCode(StatusCodes.Status304NotModified);
+            }
+
+            return Content(manifestJson, "application/json; charset=utf-8");
         }
 
         #endregion
@@ -977,7 +992,74 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             return dt <= DateTime.UtcNow;
         }
 
-        internal static List<Dictionary<string, object>>? TryParsePublicKeys(string? rawJson)
+        private DateTime GetManifestLastModifiedUtc()
+        {
+            DateTime raw;
+            if (_ucpSettings.ManifestLastModifiedUtc.HasValue)
+            {
+                raw = DateTime.SpecifyKind(_ucpSettings.ManifestLastModifiedUtc.Value, DateTimeKind.Utc);
+            }
+            else
+            {
+                var assemblyLocation = typeof(UcpApiController).Assembly.Location;
+                raw = !string.IsNullOrEmpty(assemblyLocation) && System.IO.File.Exists(assemblyLocation)
+                    ? System.IO.File.GetLastWriteTimeUtc(assemblyLocation)
+                    : new DateTime(2026, 8, 25, 0, 0, 0, DateTimeKind.Utc);
+            }
+
+            // Truncate to whole seconds to match RFC 1123 HTTP-date precision
+            return new DateTime(raw.Year, raw.Month, raw.Day, raw.Hour, raw.Minute, raw.Second, DateTimeKind.Utc);
+        }
+
+        private static string ComputeStrongETag(string content)
+        {
+            var hash = SHA256.HashData(Encoding.UTF8.GetBytes(content));
+            return $"\"{Convert.ToHexString(hash).ToLowerInvariant()}\"";
+        }
+
+        private bool IsNotModified(string currentETag, DateTime lastModifiedUtc)
+        {
+            if (Request == null)
+                return false;
+
+            if (Request.Headers.TryGetValue("If-None-Match", out var ifNoneMatchValues) &&
+                !string.IsNullOrWhiteSpace(ifNoneMatchValues))
+            {
+                var currentUnquoted = StripWeakPrefix(currentETag);
+                foreach (var rawHeader in ifNoneMatchValues)
+                {
+                    if (string.IsNullOrWhiteSpace(rawHeader))
+                        continue;
+
+                    foreach (var candidate in rawHeader.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var trimmed = candidate.Trim();
+                        if (trimmed == "*" || string.Equals(StripWeakPrefix(trimmed), currentUnquoted, StringComparison.Ordinal))
+                            return true;
+                    }
+                }
+
+                // RFC 9110 §13.1.3: ignore If-Modified-Since when If-None-Match is present
+                return false;
+            }
+
+            if (Request.Headers.TryGetValue("If-Modified-Since", out var ifModifiedSinceRaw) &&
+                DateTimeOffset.TryParse(ifModifiedSinceRaw.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var ifModifiedSince))
+            {
+                return lastModifiedUtc <= ifModifiedSince.UtcDateTime;
+            }
+
+            return false;
+        }
+
+        private static string StripWeakPrefix(string etag)
+        {
+            var trimmed = etag.Trim();
+            return trimmed.StartsWith("W/", StringComparison.OrdinalIgnoreCase) ? trimmed[2..].Trim() : trimmed;
+        }
+
+        [NonAction]
+        public static List<Dictionary<string, object>>? TryParsePublicKeys(string? rawJson)
         {
             if (string.IsNullOrWhiteSpace(rawJson))
                 return null;
