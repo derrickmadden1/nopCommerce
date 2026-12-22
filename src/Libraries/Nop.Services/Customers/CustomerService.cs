@@ -659,55 +659,59 @@ public partial class CustomerService : ICustomerService
     /// A task that represents the asynchronous operation
     /// The task result contains the number of deleted customers
     /// </returns>
-    public virtual async Task<int> DeleteGuestCustomersAsync(DateTime? createdFromUtc, DateTime? createdToUtc, bool onlyWithoutShoppingCart)
+    public virtual async Task<int> DeleteGuestCustomersAsync(DateTime? createdFromUtc, DateTime? createdToUtc,
+        bool onlyWithoutShoppingCart)
     {
         var guestRole = await GetCustomerRoleBySystemNameAsync(NopCustomerDefaults.GuestsRoleName);
+
+        var allGuestCustomers = from guest in _customerRepository.Table
+            join ccm in _customerCustomerRoleMappingRepository.Table on guest.Id equals ccm.CustomerId
+            where ccm.CustomerRoleId == guestRole.Id
+            select guest;
+
+        //build the base filter query (same logic as before, no temp tables yet)
+        var guestsToDelete =
+            from guest in _customerRepository.Table
+            join g in allGuestCustomers on guest.Id equals g.Id
+            from sCart in _shoppingCartRepository.Table.Where(sci => sci.CustomerId == guest.Id).DefaultIfEmpty()
+            from order in _orderRepository.Table.Where(o => o.CustomerId == guest.Id).DefaultIfEmpty()
+            where !guest.IsSystemAccount && order == null &&
+                  (!onlyWithoutShoppingCart || sCart == null) &&
+                  (createdFromUtc == null || guest.CreatedOnUtc > createdFromUtc) &&
+                  (createdToUtc == null || guest.CreatedOnUtc < createdToUtc)
+            select guest.Id;
+
         var totalRecordsDeleted = 0;
-        const int batchSize = 1000;
 
         while (true)
         {
-            var allGuestCustomers =
-                from guest in _customerRepository.Table
-                join ccm in _customerCustomerRoleMappingRepository.Table on guest.Id equals ccm.CustomerId
-                where ccm.CustomerRoleId == guestRole.Id
-                select guest;
+            //grab just one small batch of IDs — short, fast query
+            var batch = await guestsToDelete
+                .Take(_customerSettings.DeleteGuestCustomersBatchSize)
+                .ToArrayAsync();
 
-            var guestsToDelete =
-                (from guest in _customerRepository.Table
-                 join g in allGuestCustomers on guest.Id equals g.Id
-                 from sCart in _shoppingCartRepository.Table.Where(sci => sci.CustomerId == guest.Id).DefaultIfEmpty()
-                 from order in _orderRepository.Table.Where(o => o.CustomerId == guest.Id).DefaultIfEmpty()
-                 where !guest.IsSystemAccount && order == null &&
-                     (!onlyWithoutShoppingCart || sCart == null) &&
-                     (createdFromUtc == null || guest.CreatedOnUtc > createdFromUtc) &&
-                     (createdToUtc == null || guest.CreatedOnUtc < createdToUtc)
-                 select new { CustomerId = guest.Id })
-                .Take(batchSize);
-
-            await using var tmpGuests = await _dataProvider.CreateTempDataStorageAsync("tmp_guestsToDelete", guestsToDelete);
-
-            if (!tmpGuests.Any())
+            //no more guests to delete — we're done
+            if (!batch.Any())
                 break;
 
-            await using var tmpAddresses = await _dataProvider.CreateTempDataStorageAsync("tmp_guestsAddressesToDelete",
-                _customerAddressMappingRepository.Table
-                    .Where(ca => tmpGuests.Any(c => c.CustomerId == ca.CustomerId))
-                    .Select(ca => new { AddressId = ca.AddressId }));
+            //get addresses
+            var addressIds = await _customerAddressMappingRepository.Table
+                .Where(ca => batch.Contains(ca.CustomerId))
+                .Select(ca => ca.AddressId)
+                .ToListAsync();
 
-            //delete guests
-            var batchDeletedCount = await _customerRepository.DeleteAsync(c => tmpGuests.Any(tmp => tmp.CustomerId == c.Id));
+            //delete customers
+            await _customerRepository.DeleteAsync(c => batch.Contains(c.Id));
 
-            //delete attributes
-            await _gaRepository.DeleteAsync(ga => tmpGuests.Any(c => c.CustomerId == ga.EntityId) && ga.KeyGroup == nameof(Customer));
+            //delete their generic attributes
+            await _gaRepository.DeleteAsync(ga =>
+                batch.Contains(ga.EntityId) && ga.KeyGroup == nameof(Customer));
 
-            //delete m -> m addresses
-            await _customerAddressRepository.DeleteAsync(a => tmpAddresses.Any(tmp => tmp.AddressId == a.Id));
+            //delete their addresses
+            if (addressIds.Any())
+                await _customerAddressRepository.DeleteAsync(a => addressIds.Contains(a.Id));
 
-            totalRecordsDeleted += batchDeletedCount;
-
-            if (batchDeletedCount < batchSize)
-                break;
+            totalRecordsDeleted += batch.Length;
         }
 
         return totalRecordsDeleted;
