@@ -1,3 +1,4 @@
+using System;
 using System.Text.RegularExpressions;
 using Nop.Core.Configuration;
 
@@ -15,6 +16,12 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Domain
         /// Leave blank to omit "keys" (never store placeholder or private key material here).
         /// </summary>
         public string PublicSigningKeysJson { get; set; } = string.Empty;
+        /// <summary>
+        /// Private PKCS#8 PEM encrypted via nopCommerce IEncryptionService (never exposed in /.well-known/ucp or Admin UI).
+        /// </summary>
+        public string EncryptedSigningPrivateKeyPem { get; set; } = string.Empty;
+        public string ActiveSigningKeyId { get; set; } = string.Empty;
+        public DateTime? ManifestLastModifiedUtc { get; set; }
         public int PermitLimit { get; set; } = 100;
         public int WindowInSeconds { get; set; } = 60;
         public int QueueLimit { get; set; } = 10;

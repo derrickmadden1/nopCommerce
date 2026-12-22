@@ -2,12 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Moq;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
 using Nop.Core;
 using Nop.Core.Domain.Catalog;
@@ -19,13 +22,17 @@ using Nop.Core.Domain.Seo;
 using Nop.Core.Domain.Stores;
 using Nop.Plugin.Misc.UniversalCommerce.Controllers;
 using Nop.Plugin.Misc.UniversalCommerce.Domain;
+using Nop.Plugin.Misc.UniversalCommerce.Infrastructure;
 using Nop.Plugin.Misc.UniversalCommerce.Models;
 using Nop.Services.Catalog;
 using Nop.Services.Common;
+using Nop.Services.Configuration;
 using Nop.Services.Customers;
 using Nop.Services.Directory;
 using Nop.Services.Logging;
+using Nop.Services.Messages;
 using Nop.Services.Orders;
+using Nop.Services.Security;
 using Nop.Services.Tax;
 using Xunit;
 
@@ -121,41 +128,77 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
         [Fact]
         public async Task GetManifest_ReturnsCartOnlyProfile_WithCanonicalWwwHostAndOfficialSchema()
         {
-            var result = await _controller.GetManifest() as JsonResult;
+            _ucpSettings.ManifestLastModifiedUtc = new DateTime(2026, 12, 21, 19, 0, 0, DateTimeKind.Utc);
+
+            var result = await _controller.GetManifest() as ContentResult;
 
             Assert.NotNull(result);
-            var manifest = Assert.IsType<Dictionary<string, object>>(result!.Value);
-            Assert.True(manifest.ContainsKey("ucp"));
-            Assert.False(manifest.ContainsKey("signing_keys"));
+            Assert.Equal("application/json; charset=utf-8", result!.ContentType);
+            var manifest = JObject.Parse(result.Content!);
+            Assert.NotNull(manifest["ucp"]);
+            Assert.Null(manifest["signing_keys"]);
+            Assert.Null(manifest["keys"]);
 
-            var ucp = Assert.IsType<Dictionary<string, object>>(manifest["ucp"]);
-            Assert.Equal("2026-08-25", ucp["version"]);
-            Assert.True(ucp.ContainsKey("payment_handlers"));
-            var paymentHandlers = Assert.IsType<Dictionary<string, object>>(ucp["payment_handlers"]);
-            Assert.Empty(paymentHandlers);
+            var ucp = (JObject)manifest["ucp"]!;
+            Assert.Equal("2026-08-25", ucp["version"]!.Value<string>());
+            Assert.NotNull(ucp["payment_handlers"]);
+            Assert.Empty((JObject)ucp["payment_handlers"]!);
 
-            var services = Assert.IsType<Dictionary<string, object>>(ucp["services"]);
-            var shoppingServices = Assert.IsType<Dictionary<string, object>[]>(services["dev.ucp.shopping"]);
-            var shopping = Assert.Single(shoppingServices);
-            Assert.Equal("rest", shopping["transport"]);
-            Assert.Equal("https://www.rosecottagecroft.co.uk/api/ucp/v1", shopping["endpoint"]);
-            Assert.Equal("https://ucp.dev/2026-08-25/services/shopping/rest.openapi.json", shopping["schema"]);
+            var shoppingServices = (JArray)ucp["services"]!["dev.ucp.shopping"]!;
+            var shopping = (JObject)Assert.Single(shoppingServices);
+            Assert.Equal("rest", shopping["transport"]!.Value<string>());
+            Assert.Equal("https://www.rosecottagecroft.co.uk/api/ucp/v1", shopping["endpoint"]!.Value<string>());
+            Assert.Equal("https://ucp.dev/2026-08-25/services/shopping/rest.openapi.json", shopping["schema"]!.Value<string>());
 
-            var capabilities = Assert.IsType<Dictionary<string, object>>(ucp["capabilities"]);
+            var capabilities = (JObject)ucp["capabilities"]!;
             Assert.Single(capabilities);
-            Assert.True(capabilities.ContainsKey("dev.ucp.shopping.cart"));
-            Assert.False(capabilities.ContainsKey("dev.ucp.shopping.checkout"));
-            Assert.False(capabilities.ContainsKey("dev.ucp.shopping.catalog_search"));
-            Assert.False(capabilities.ContainsKey("dev.ucp.shopping.order_management"));
+            Assert.NotNull(capabilities["dev.ucp.shopping.cart"]);
+            Assert.Null(capabilities["dev.ucp.shopping.checkout"]);
+            Assert.Null(capabilities["dev.ucp.shopping.catalog_search"]);
+            Assert.Null(capabilities["dev.ucp.shopping.order_management"]);
 
-            var cartCaps = Assert.IsType<Dictionary<string, object>[]>(capabilities["dev.ucp.shopping.cart"]);
-            var cartCap = Assert.Single(cartCaps);
-            Assert.Equal("https://ucp.dev/2026-08-25/specification/shopping/cart", cartCap["spec"]);
-            Assert.Equal("https://ucp.dev/2026-08-25/schemas/shopping/cart.json", cartCap["schema"]);
+            var cartCaps = (JArray)capabilities["dev.ucp.shopping.cart"]!;
+            var cartCap = (JObject)Assert.Single(cartCaps);
+            Assert.Equal("https://ucp.dev/2026-08-25/specification/shopping/cart", cartCap["spec"]!.Value<string>());
+            Assert.Equal("https://ucp.dev/2026-08-25/schemas/shopping/cart.json", cartCap["schema"]!.Value<string>());
 
             Assert.Equal("*", _controller.Response.Headers["Access-Control-Allow-Origin"]);
             Assert.Equal("public, max-age=3600", _controller.Response.Headers["Cache-Control"]);
-            Assert.False(manifest.ContainsKey("keys"));
+            var etag = _controller.Response.Headers["ETag"].ToString();
+            Assert.StartsWith("\"", etag);
+            Assert.EndsWith("\"", etag);
+            Assert.Equal("Mon, 21 Dec 2026 19:00:00 GMT", _controller.Response.Headers["Last-Modified"].ToString());
+        }
+
+        [Fact]
+        public async Task GetManifest_Returns304NotModified_WhenIfNoneMatchOrIfModifiedSinceMatches()
+        {
+            _ucpSettings.ManifestLastModifiedUtc = new DateTime(2026, 12, 21, 19, 0, 0, DateTimeKind.Utc);
+
+            var first = await _controller.GetManifest() as ContentResult;
+            Assert.NotNull(first);
+            var etag = _controller.Response.Headers["ETag"].ToString();
+
+            // Exact If-None-Match match -> 304
+            _controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+            _controller.HttpContext.Request.Headers["If-None-Match"] = etag;
+            var second = await _controller.GetManifest() as StatusCodeResult;
+            Assert.NotNull(second);
+            Assert.Equal(StatusCodes.Status304NotModified, second!.StatusCode);
+
+            // Weak ETag If-None-Match match -> 304
+            _controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+            _controller.HttpContext.Request.Headers["If-None-Match"] = $"W/{etag}";
+            var third = await _controller.GetManifest() as StatusCodeResult;
+            Assert.NotNull(third);
+            Assert.Equal(StatusCodes.Status304NotModified, third!.StatusCode);
+
+            // If-Modified-Since match -> 304
+            _controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+            _controller.HttpContext.Request.Headers["If-Modified-Since"] = "Mon, 21 Dec 2026 19:00:00 GMT";
+            var fourth = await _controller.GetManifest() as StatusCodeResult;
+            Assert.NotNull(fourth);
+            Assert.Equal(StatusCodes.Status304NotModified, fourth!.StatusCode);
         }
 
         [Fact]
@@ -172,16 +215,16 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
         {
             _ucpSettings.PublicSigningKeysJson = """[{"kty":"EC","crv":"P-256","kid":"rcc-2026-01","use":"sig","alg":"ES256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}]""";
 
-            var result = await _controller.GetManifest() as JsonResult;
+            var result = await _controller.GetManifest() as ContentResult;
 
             Assert.NotNull(result);
-            var manifest = Assert.IsType<Dictionary<string, object>>(result!.Value);
-            Assert.True(manifest.ContainsKey("keys"));
-            Assert.False(manifest.ContainsKey("signing_keys"));
-            var keys = Assert.IsType<List<Dictionary<string, object>>>(manifest["keys"]);
-            var key = Assert.Single(keys);
-            Assert.Equal("rcc-2026-01", key["kid"]);
-            Assert.Equal("EC", key["kty"]);
+            var manifest = JObject.Parse(result!.Content!);
+            Assert.NotNull(manifest["keys"]);
+            Assert.Null(manifest["signing_keys"]);
+            var keys = (JArray)manifest["keys"]!;
+            var key = (JObject)Assert.Single(keys);
+            Assert.Equal("rcc-2026-01", key["kid"]!.Value<string>());
+            Assert.Equal("EC", key["kty"]!.Value<string>());
         }
 
         [Fact]
@@ -189,14 +232,85 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
         {
             // Must reject any JWK containing private key parameter "d"
             _ucpSettings.PublicSigningKeysJson = """[{"kty":"EC","crv":"P-256","kid":"leaked","x":"abc","y":"def","d":"PRIVATE_SECRET"}]""";
-            var resultWithPrivate = await _controller.GetManifest() as JsonResult;
-            var manifestWithPrivate = Assert.IsType<Dictionary<string, object>>(resultWithPrivate!.Value);
-            Assert.False(manifestWithPrivate.ContainsKey("keys"));
+            var resultWithPrivate = await _controller.GetManifest() as ContentResult;
+            var manifestWithPrivate = JObject.Parse(resultWithPrivate!.Content!);
+            Assert.Null(manifestWithPrivate["keys"]);
 
             _ucpSettings.PublicSigningKeysJson = "not-valid-json";
-            var resultInvalid = await _controller.GetManifest() as JsonResult;
-            var manifestInvalid = Assert.IsType<Dictionary<string, object>>(resultInvalid!.Value);
-            Assert.False(manifestInvalid.ContainsKey("keys"));
+            var resultInvalid = await _controller.GetManifest() as ContentResult;
+            var manifestInvalid = JObject.Parse(resultInvalid!.Content!);
+            Assert.Null(manifestInvalid["keys"]);
+        }
+
+        [Fact]
+        public void GenerateEcP256KeyPair_ProducesValidPublicJwkAndMatchingPrivatePem()
+        {
+            var generated = UcpSigningKeyGenerator.GenerateEcP256KeyPair();
+
+            Assert.StartsWith("rcc-es256-", generated.KeyId);
+            Assert.Contains("BEGIN PRIVATE KEY", generated.PrivateKeyPkcs8Pem);
+
+            var parsedKeys = UcpApiController.TryParsePublicKeys(generated.PublicKeysJwkJson);
+            Assert.NotNull(parsedKeys);
+            var jwk = Assert.Single(parsedKeys!);
+            Assert.Equal("EC", jwk["kty"]);
+            Assert.Equal("P-256", jwk["crv"]);
+            Assert.Equal("ES256", jwk["alg"]);
+            Assert.Equal("sig", jwk["use"]);
+            Assert.Equal(generated.KeyId, jwk["kid"]);
+            Assert.False(jwk.ContainsKey("d"));
+
+            // Verify private PEM actually signs data verifiable by the published JWK public coordinates
+            static byte[] Base64UrlDecode(string s)
+            {
+                var padded = s.Replace('-', '+').Replace('_', '/');
+                padded = padded.PadRight(padded.Length + (4 - padded.Length % 4) % 4, '=');
+                return Convert.FromBase64String(padded);
+            }
+
+            var payload = Encoding.UTF8.GetBytes("ucp-signature-verification-test");
+            using var signer = ECDsa.Create();
+            signer.ImportFromPem(generated.PrivateKeyPkcs8Pem);
+            var sig = signer.SignData(payload, HashAlgorithmName.SHA256);
+
+            using var verifier = ECDsa.Create(new ECParameters
+            {
+                Curve = ECCurve.NamedCurves.nistP256,
+                Q = new ECPoint
+                {
+                    X = Base64UrlDecode(jwk["x"].ToString()!),
+                    Y = Base64UrlDecode(jwk["y"].ToString()!)
+                }
+            });
+            Assert.True(verifier.VerifyData(payload, sig, HashAlgorithmName.SHA256));
+        }
+
+        [Fact]
+        public async Task AdminGenerateSigningKey_EncryptsPrivateKeyAndPublishesPublicJwk()
+        {
+            var settingServiceMock = new Mock<ISettingService>();
+            var notificationServiceMock = new Mock<INotificationService>();
+            var encryptionServiceMock = new Mock<IEncryptionService>();
+            encryptionServiceMock
+                .Setup(x => x.EncryptText(It.IsAny<string>(), string.Empty))
+                .Returns<string, string>((plain, _) => $"ENC::{plain.Length}");
+
+            var settings = new UcpSettings();
+            var adminController = new UcpAdminController(
+                settingServiceMock.Object,
+                notificationServiceMock.Object,
+                encryptionServiceMock.Object,
+                settings);
+
+            var result = await adminController.GenerateSigningKey() as RedirectToActionResult;
+
+            Assert.NotNull(result);
+            Assert.Equal(nameof(UcpAdminController.Configure), result!.ActionName);
+            Assert.False(string.IsNullOrWhiteSpace(settings.ActiveSigningKeyId));
+            Assert.StartsWith("ENC::", settings.EncryptedSigningPrivateKeyPem);
+            Assert.NotNull(UcpApiController.TryParsePublicKeys(settings.PublicSigningKeysJson));
+            Assert.NotNull(settings.ManifestLastModifiedUtc);
+            settingServiceMock.Verify(x => x.SaveSettingAsync(settings, 0), Times.Once);
         }
 
         [Fact]
@@ -204,12 +318,11 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
         {
             _ucpSettings.ProtocolVersion = "1.0";
 
-            var result = await _controller.GetManifest() as JsonResult;
+            var result = await _controller.GetManifest() as ContentResult;
 
             Assert.NotNull(result);
-            var manifest = Assert.IsType<Dictionary<string, object>>(result!.Value);
-            var ucp = Assert.IsType<Dictionary<string, object>>(manifest["ucp"]);
-            Assert.Equal(UcpSettings.DefaultProtocolVersion, ucp["version"]);
+            var manifest = JObject.Parse(result!.Content!);
+            Assert.Equal(UcpSettings.DefaultProtocolVersion, manifest["ucp"]!["version"]!.Value<string>());
         }
 
         [Fact]
