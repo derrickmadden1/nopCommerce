@@ -26,6 +26,7 @@ using Nop.Services.Logging;
 using Nop.Services.Media;
 using Nop.Services.Messages;
 using Nop.Services.Orders;
+using Nop.Services.Reminders;
 using Nop.Services.Security;
 using Nop.Services.Shipping;
 using Nop.Services.Stores;
@@ -82,6 +83,7 @@ public partial class ShoppingCartController : BasePublicController
     protected readonly IWorkflowMessageService _workflowMessageService;
     protected readonly MediaSettings _mediaSettings;
     protected readonly OrderSettings _orderSettings;
+    protected readonly SecuritySettings _securitySettings;
     protected readonly ShoppingCartSettings _shoppingCartSettings;
     protected readonly ShippingSettings _shippingSettings;
     private static readonly char[] _separator = [','];
@@ -125,6 +127,7 @@ public partial class ShoppingCartController : BasePublicController
         IWorkflowMessageService workflowMessageService,
         MediaSettings mediaSettings,
         OrderSettings orderSettings,
+        SecuritySettings securitySettings,
         ShoppingCartSettings shoppingCartSettings,
         ShippingSettings shippingSettings)
     {
@@ -163,6 +166,7 @@ public partial class ShoppingCartController : BasePublicController
         _workflowMessageService = workflowMessageService;
         _mediaSettings = mediaSettings;
         _orderSettings = orderSettings;
+        _securitySettings = securitySettings;
         _shoppingCartSettings = shoppingCartSettings;
         _shippingSettings = shippingSettings;
     }
@@ -1265,6 +1269,63 @@ public partial class ShoppingCartController : BasePublicController
 
         if (!await _customerService.IsRegisteredAsync(customer))
             return Challenge();
+
+        return RedirectToRoute(NopRouteNames.General.CART);
+    }
+
+    public virtual async Task<IActionResult> RecoverGuestCart(string token)
+    {
+        if (!await _permissionService.AuthorizeAsync(StandardPermission.PublicStore.ENABLE_SHOPPING_CART))
+            return RedirectToRoute(NopRouteNames.General.HOMEPAGE);
+
+        if (!GuestCartRecoveryTokenHelper.TryValidateToken(token, _securitySettings.EncryptionKey, out var sourceCustomerGuid))
+            return RedirectToRoute(NopRouteNames.General.CART);
+
+        var sourceCustomer = await _customerService.GetCustomerByGuidAsync(sourceCustomerGuid);
+        if (sourceCustomer is null || sourceCustomer.Deleted || !await _customerService.IsGuestAsync(sourceCustomer))
+            return RedirectToRoute(NopRouteNames.General.CART);
+
+        var currentCustomer = await _workContext.GetCurrentCustomerAsync();
+        if (currentCustomer.Id == sourceCustomer.Id)
+            return RedirectToRoute(NopRouteNames.General.CART);
+
+        var store = await _storeContext.GetCurrentStoreAsync();
+        var sourceItems = await _shoppingCartService.GetShoppingCartAsync(sourceCustomer, ShoppingCartType.ShoppingCart, store.Id);
+        if (!sourceItems.Any())
+            return RedirectToRoute(NopRouteNames.General.CART);
+
+        var currentItems = await _shoppingCartService.GetShoppingCartAsync(currentCustomer, ShoppingCartType.ShoppingCart, store.Id);
+
+        foreach (var sourceItem in sourceItems)
+        {
+            var product = await _productService.GetProductByIdAsync(sourceItem.ProductId);
+            if (product is null || product.Deleted || !product.Published)
+                continue;
+
+            var existingItem = await _shoppingCartService.FindShoppingCartItemInTheCartAsync(
+                currentItems,
+                ShoppingCartType.ShoppingCart,
+                product,
+                sourceItem.AttributesXml,
+                sourceItem.CustomerEnteredPrice,
+                sourceItem.RentalStartDateUtc,
+                sourceItem.RentalEndDateUtc);
+
+            if (existingItem is not null)
+                continue;
+
+            await _shoppingCartService.AddToCartAsync(
+                currentCustomer,
+                product,
+                ShoppingCartType.ShoppingCart,
+                store.Id,
+                sourceItem.AttributesXml,
+                sourceItem.CustomerEnteredPrice,
+                sourceItem.RentalStartDateUtc,
+                sourceItem.RentalEndDateUtc,
+                sourceItem.Quantity,
+                addRequiredProducts: false);
+        }
 
         return RedirectToRoute(NopRouteNames.General.CART);
     }

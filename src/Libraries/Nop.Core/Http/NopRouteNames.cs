@@ -147,6 +147,11 @@ public static partial class NopRouteNames
         public const string CUSTOMER_CART = "CustomerCart";
 
         /// <summary>
+        /// Gets the guest shopping cart recovery route name
+        /// </summary>
+        public const string RECOVER_GUEST_CART = "RecoverGuestCart";
+
+        /// <summary>
         /// Gets the one page checkout route name
         /// </summary>
         public const string CHECKOUT_ONE_PAGE = "CheckoutOnePage";

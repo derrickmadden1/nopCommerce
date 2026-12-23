@@ -60,6 +60,10 @@ public partial class RouteProvider : BaseRouteProvider, IRouteProvider
             pattern: $"{lang}/customercart/",
             defaults: new { controller = "ShoppingCart", action = "CustomerCart" });
 
+        endpointRouteBuilder.MapControllerRoute(name: NopRouteNames.Standard.RECOVER_GUEST_CART,
+            pattern: $"{lang}/cart/recover/",
+            defaults: new { controller = "ShoppingCart", action = "RecoverGuestCart" });
+
         //estimate shipping (AJAX)
         endpointRouteBuilder.MapControllerRoute(name: NopRouteNames.Ajax.ESTIMATE_SHIPPING,
             pattern: $"cart/estimateshipping",
