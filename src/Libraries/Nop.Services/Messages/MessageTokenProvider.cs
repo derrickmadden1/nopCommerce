@@ -15,6 +15,7 @@ using Nop.Core.Domain.Localization;
 using Nop.Core.Domain.Messages;
 using Nop.Core.Domain.Orders;
 using Nop.Core.Domain.Payments;
+using Nop.Core.Domain.Security;
 using Nop.Core.Domain.Shipping;
 using Nop.Core.Domain.Stores;
 using Nop.Core.Domain.Tax;
@@ -34,6 +35,7 @@ using Nop.Services.Localization;
 using Nop.Services.Logging;
 using Nop.Services.Orders;
 using Nop.Services.Payments;
+using Nop.Services.Reminders;
 using Nop.Services.Seo;
 using Nop.Services.Shipping;
 using Nop.Services.Stores;
@@ -87,6 +89,7 @@ public partial class MessageTokenProvider : IMessageTokenProvider
     protected readonly MessageTemplatesSettings _templatesSettings;
     protected readonly OrderSettings _orderSettings;
     protected readonly PaymentSettings _paymentSettings;
+    protected readonly SecuritySettings _securitySettings;
     protected readonly StoreInformationSettings _storeInformationSettings;
     protected readonly TaxSettings _taxSettings;
 
@@ -134,6 +137,7 @@ public partial class MessageTokenProvider : IMessageTokenProvider
         MessageTemplatesSettings templatesSettings,
         OrderSettings orderSettings,
         PaymentSettings paymentSettings,
+        SecuritySettings securitySettings,
         StoreInformationSettings storeInformationSettings,
         TaxSettings taxSettings)
     {
@@ -175,6 +179,7 @@ public partial class MessageTokenProvider : IMessageTokenProvider
         _templatesSettings = templatesSettings;
         _orderSettings = orderSettings;
         _paymentSettings = paymentSettings;
+        _securitySettings = securitySettings;
         _storeInformationSettings = storeInformationSettings;
         _taxSettings = taxSettings;
     }
@@ -1621,7 +1626,21 @@ public partial class MessageTokenProvider : IMessageTokenProvider
 
         tokens.Add(new Token("ShoppingCart.Cart", sb.ToString(), true));
 
-        var shoppingCartUrl = await RouteUrlAsync(routeName: NopRouteNames.Standard.CUSTOMER_CART);
+        string shoppingCartUrl = null;
+        var firstItem = cart.FirstOrDefault();
+        if (firstItem is not null)
+        {
+            var cartCustomer = await _customerService.GetCustomerByIdAsync(firstItem.CustomerId);
+            if (cartCustomer is not null && await _customerService.IsGuestAsync(cartCustomer))
+            {
+                var recoveryToken = GuestCartRecoveryTokenHelper.CreateToken(cartCustomer.CustomerGuid, _securitySettings.EncryptionKey);
+                shoppingCartUrl = !string.IsNullOrEmpty(recoveryToken)
+                    ? await RouteUrlAsync(firstItem.StoreId, NopRouteNames.Standard.RECOVER_GUEST_CART, new { token = recoveryToken })
+                    : await RouteUrlAsync(firstItem.StoreId, NopRouteNames.General.CART);
+            }
+        }
+
+        shoppingCartUrl ??= await RouteUrlAsync(firstItem?.StoreId ?? 0, NopRouteNames.Standard.CUSTOMER_CART);
         tokens.Add(new Token("ShoppingCart.Url", shoppingCartUrl, true));
     }
 
