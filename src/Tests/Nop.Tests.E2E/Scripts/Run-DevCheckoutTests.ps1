@@ -105,7 +105,7 @@ else {
         throw "Store is not running at $TargetUrl and -NoServerLaunch was specified."
     }
 
-    $dllPath = Join-Path $WebProjectDir "bin\Debug\net10.0\Nop.Web.dll"
+    $dllPath = Join-Path $WebProjectDir "bin\Debug\net11.0\Nop.Web.dll"
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
     $startInfo.FileName = "dotnet"
     if (Test-Path $dllPath) {
@@ -191,7 +191,7 @@ if ($startedByScript -and $serverProcess -and -not $serverProcess.HasExited) {
     }
 }
 
-$ScreenshotsDir = Join-Path $E2eProjectDir "bin\Debug\net10.0\Screenshots"
+$ScreenshotsDir = Join-Path $E2eProjectDir "bin\Debug\net11.0\Screenshots"
 if (Test-Path $ScreenshotsDir) {
     $recentScreenshots = Get-ChildItem -Path $ScreenshotsDir -Filter "*.png" | Where-Object { $_.LastWriteTime -gt (Get-Date).AddMinutes(-10) }
     if ($recentScreenshots.Count -gt 0) {
