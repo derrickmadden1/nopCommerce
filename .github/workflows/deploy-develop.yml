@@ -6,9 +6,6 @@ on:
       - develop
   workflow_dispatch:
 
-env:
-  DOTNET_VERSION: '9.0.x'
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,10 +13,10 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
-    - name: Setup .NET Core
-      uses: actions/setup-dotnet@v4
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: ${{ env.DOTNET_VERSION }}
+        global-json-file: global.json
 
     - name: Restore dependencies
       run: dotnet restore src/NopCommerce.sln
@@ -81,6 +78,10 @@ jobs:
           --template-file infrastructure/main.bicep \
           --parameters appName=${{ secrets.AZURE_WEBAPP_NAME_DEV }} \
           --parameters skuName=B1
+        az webapp config set \
+          --name ${{ secrets.AZURE_WEBAPP_NAME_DEV }} \
+          --resource-group rcc-dev-rg \
+          --windows-fx-version "DOTNET|11.0"
 
     - name: Get Runner IP
       id: get-ip

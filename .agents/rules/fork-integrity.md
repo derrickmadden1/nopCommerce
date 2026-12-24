@@ -1,14 +1,14 @@
 ---
-description: Fork integrity rules for resolving upstream nopCommerce merge conflicts and post-merge .NET 10 build failures on sync/upstream-* branches.
+description: Fork integrity rules for resolving upstream nopCommerce merge conflicts and post-merge .NET 11 build failures on sync/upstream-* branches.
 ---
 
 # Fork Integrity Rules (derrickmadden1/nopCommerce)
 
-When resolving upstream merge conflicts (`zdiff3` markers) or post-merge `.NET 10` build/test failures on `sync/upstream-*` branches (flowing `upstream/develop` -> `develop` -> `main`):
+When resolving upstream merge conflicts (`zdiff3` markers) or post-merge `.NET 11` build/test failures on `sync/upstream-*` branches (flowing `upstream/develop` -> `develop` -> `main`):
 
 1. **Preserve Custom Plugins, Themes & Endpoints:**
    - Never delete or revert custom plugins under `src/Plugins/` (e.g., shoppable hero banner widget, sliding tile puzzle widget, custom discount requirement rules) or custom endpoints (`.ics` calendar generation).
-   - Ensure all custom plugin projects remain referenced in `src/NopCommerce.sln` and target `net10.0`.
+   - Ensure all custom plugin projects remain referenced in `src/NopCommerce.sln` and target `net11.0`.
 
 2. **How to Read `zdiff3` Conflict Markers:**
    - `<<<<<<< HEAD` = Our fork's current implementation.
