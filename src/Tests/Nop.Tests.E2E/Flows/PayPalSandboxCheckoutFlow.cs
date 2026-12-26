@@ -399,6 +399,9 @@ public class PayPalSandboxCheckoutFlow : BaseCheckoutFlow
                 var lastActionTime = DateTime.UtcNow;
                 var maxApprovalDuration = DateTime.UtcNow;
                 var linkCardAttempts = 0;
+                var agreeClickAttempts = 0;
+                var hitCardLimit = false;
+                string? fatalPayLaterError = null;
                 while (!paypalPage.IsClosed && DateTime.UtcNow - lastActionTime < TimeSpan.FromSeconds(60) && DateTime.UtcNow - maxApprovalDuration < TimeSpan.FromMinutes(6))
                 {
                     try
@@ -546,26 +549,51 @@ public class PayPalSandboxCheckoutFlow : BaseCheckoutFlow
                             catch { }
                         }
 
-                        // B2. If Autopay requires adding a debit card ("To setup autopay, add a debit card")
-                        var addCardClicked = false;
+                        // B2. Only click 'Add a debit card' for Autopay when we haven't hit PayPal's card limit
+                        // and 'Agree and Continue' is either missing/disabled or already failed to advance (avoids linking
+                        // a new random card on every test run when the sandbox account already has an eligible debit card).
+                        var isAgreeEnabled = false;
                         foreach (var f in paypalPage.Frames)
                         {
                             try
                             {
-                                var addCardBtn = f.Locator("button:has-text('Add a debit card'), [role='button']:has-text('Add a debit card'), a:has-text('add a debit card'), div:has-text('Add a debit card')").Last;
-                                if (await addCardBtn.CountAsync() > 0 && await addCardBtn.IsVisibleAsync())
+                                var candidateAgree = f.Locator("button:has-text('Agree and Continue'), [role='button']:has-text('Agree and Continue'), button:has-text('Agree & Continue'), [role='button']:has-text('Agree & Continue')").Last;
+                                if (await candidateAgree.CountAsync() > 0 && await candidateAgree.IsVisibleAsync())
                                 {
-                                    TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Found 'Add a debit card' button for Autopay in frame {f.Url}, clicking...");
-                                    lastActionTime = DateTime.UtcNow;
-                                    await addCardBtn.ClickAsync(new() { Force = true });
-                                    await Task.Delay(3000);
-                                    addCardClicked = true;
-                                    break;
+                                    var btnDisabled = await candidateAgree.GetAttributeAsync("disabled");
+                                    var ariaDisabled = await candidateAgree.GetAttributeAsync("aria-disabled");
+                                    if (btnDisabled == null && !string.Equals(ariaDisabled, "true", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        isAgreeEnabled = true;
+                                        break;
+                                    }
                                 }
                             }
-                            catch (Exception exCard)
+                            catch { }
+                        }
+
+                        var addCardClicked = false;
+                        if (!hitCardLimit && (!isAgreeEnabled || agreeClickAttempts >= 1))
+                        {
+                            foreach (var f in paypalPage.Frames)
                             {
-                                TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Autopay card setup note: {exCard.Message}");
+                                try
+                                {
+                                    var addCardBtn = f.Locator("button:has-text('Add a debit card'), [role='button']:has-text('Add a debit card'), a:has-text('add a debit card'), a:has-text('Add a debit card')").Last;
+                                    if (await addCardBtn.CountAsync() > 0 && await addCardBtn.IsVisibleAsync())
+                                    {
+                                        TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Found 'Add a debit card' button for Autopay in frame {f.Url} (isAgreeEnabled={isAgreeEnabled}, agreeClickAttempts={agreeClickAttempts}), clicking...");
+                                        lastActionTime = DateTime.UtcNow;
+                                        await addCardBtn.ClickAsync(new() { Force = true });
+                                        await Task.Delay(3000);
+                                        addCardClicked = true;
+                                        break;
+                                    }
+                                }
+                                catch (Exception exCard)
+                                {
+                                    TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Autopay card setup note: {exCard.Message}");
+                                }
                             }
                         }
                         if (addCardClicked)
@@ -602,6 +630,7 @@ public class PayPalSandboxCheckoutFlow : BaseCheckoutFlow
                                     }");
                                 }
 
+                                agreeClickAttempts++;
                                 lastActionTime = DateTime.UtcNow;
                                 clickedAgree = true;
                                 break;
@@ -698,10 +727,35 @@ public class PayPalSandboxCheckoutFlow : BaseCheckoutFlow
                     // Case 2B: Link a card screen ("Link a card")
                     else if (screenText.Contains("Link a card") || (screenText.Contains("Card number") && await targetFrame.Locator("button:has-text('Link Card'), button:has-text('Link')").CountAsync() > 0))
                     {
+                        var isCardLimitReached =
+                            screenText.Contains("limit to how many cards you can link", StringComparison.OrdinalIgnoreCase) ||
+                            screenText.Contains("remove another card first", StringComparison.OrdinalIgnoreCase);
+
+                        if (isCardLimitReached)
+                        {
+                            if (!hitCardLimit)
+                            {
+                                hitCardLimit = true;
+                                TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] PayPal sandbox buyer account reached linked-card limit on 'Link a card' screen; attempting to navigate back to use an existing card.");
+                                var backBtn = targetFrame.Locator("button[aria-label*='back' i], a[aria-label*='back' i], [data-testid*='back' i], button[class*='back' i], a[class*='back' i]").First;
+                                if (await backBtn.CountAsync() > 0 && await backBtn.IsVisibleAsync())
+                                {
+                                    lastActionTime = DateTime.UtcNow;
+                                    await backBtn.ClickAsync(new() { Force = true });
+                                    await Task.Delay(2500);
+                                    continue;
+                                }
+                            }
+
+                            fatalPayLaterError = "PayPal sandbox buyer account has reached its linked-card limit ('Sorry, there's a limit to how many cards you can link to your account. To link this card, please remove another card first.'). Remove old linked cards in the sandbox buyer account Wallet at sandbox.paypal.com (or keep an eligible UK debit card linked).";
+                            break;
+                        }
+
                         linkCardAttempts++;
                         if (linkCardAttempts > 3)
                         {
-                            throw new InvalidOperationException($"PayPal Pay Later 'Link a card' screen did not accept test debit card after 3 attempts. Screen text: {screenText.Replace('\r', ' ').Replace('\n', ' ')}");
+                            fatalPayLaterError = $"PayPal Pay Later 'Link a card' screen did not accept test debit card after 3 attempts. Screen text: {screenText.Replace('\r', ' ').Replace('\n', ' ')}";
+                            break;
                         }
 
                         TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] On 'Link a card' screen (attempt {linkCardAttempts}), filling test UK debit card details");
@@ -917,6 +971,11 @@ public class PayPalSandboxCheckoutFlow : BaseCheckoutFlow
                     TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Multi-step loop check: {ex.Message}");
                     await Task.Delay(1500);
                 }
+            }
+
+            if (!string.IsNullOrEmpty(fatalPayLaterError))
+            {
+                throw new InvalidOperationException(fatalPayLaterError);
             }
             }
 
