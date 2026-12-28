@@ -371,7 +371,7 @@ public partial class BaseNopTest
         services.AddTransient<IGiftCardService, GiftCardService>();
         services.AddTransient<IOrderService, OrderService>();
         services.AddTransient<IOrderReportService, OrderReportService>();
-        services.AddTransient<IOrderProcessingService, OrderProcessingService>();
+        services.AddTransient<IOrderProcessingService>(sp => ActivatorUtilities.CreateInstance<OrderProcessingService>(sp));
         services.AddTransient<IOrderTotalCalculationService, OrderTotalCalculationService>();
         services.AddTransient<IReturnRequestService, ReturnRequestService>();
         services.AddTransient<IRewardPointService, RewardPointService>();
@@ -559,7 +559,7 @@ public partial class BaseNopTest
         services.AddTransient<Web.Factories.IProductModelFactory, Web.Factories.ProductModelFactory>();
         services.AddTransient<Web.Factories.IProfileModelFactory, Web.Factories.ProfileModelFactory>();
         services.AddTransient<Web.Factories.IReturnRequestModelFactory, Web.Factories.ReturnRequestModelFactory>();
-        services.AddTransient<Web.Factories.IShoppingCartModelFactory, Web.Factories.ShoppingCartModelFactory>();
+        services.AddTransient<Web.Factories.IShoppingCartModelFactory>(sp => ActivatorUtilities.CreateInstance<Web.Factories.ShoppingCartModelFactory>(sp));
         services.AddTransient<Web.Factories.ISitemapModelFactory, Web.Factories.SitemapModelFactory>();
         services.AddTransient<Web.Factories.ILlmsModelFactory, Web.Factories.LlmsModelFactory>();
         services.AddTransient<Web.Factories.ITopicModelFactory, Web.Factories.TopicModelFactory>();
