@@ -550,14 +550,15 @@ public class PayPalCheckoutTests : CheckoutTestBase
         public async Task NavigateToPayPalCardFieldsAsync(IPage page)
         {
             await NavigateToPaymentInfoAsync(page, CheckoutAuthMode.Guest, "Payments.PayPalCommerce");
-            // PaymentInfo redirects automatically to PayPalCommerce's PluginPaymentInfo page
+            // PaymentInfo redirects automatically to PayPalCommerce's /paypal/payment-info page
             await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
             try
             {
                 await page.WaitForURLAsync(
                     url => url.Contains("PayPalCommerce", StringComparison.OrdinalIgnoreCase) ||
+                           url.Contains("payment-info", StringComparison.OrdinalIgnoreCase) ||
                            url.Contains("paymentinfo", StringComparison.OrdinalIgnoreCase),
-                    new() { Timeout = 15000 });
+                    new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
             }
             catch { }
         }

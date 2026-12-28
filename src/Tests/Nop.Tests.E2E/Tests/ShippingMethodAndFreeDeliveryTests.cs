@@ -42,11 +42,24 @@ public class ShippingMethodAndFreeDeliveryTests : CheckoutTestBase
             await FillShippingAddressIfRequiredAsync(page);
             await page.WaitForURLAsync(
                 url => url.Contains("/checkout/shippingmethod", StringComparison.OrdinalIgnoreCase),
-                new() { Timeout = 15000 });
+                new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
             await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
         }
 
         public Task DismissCookieBarAsync(IPage page) => DismissCookieNotificationAsync(page);
+    }
+
+    private static async Task SelectShippingCardAndWaitForSummaryAsync(IPage page, ILocator card, string expectedMethodName)
+    {
+        await card.ClickAsync();
+        await page.WaitForFunctionAsync(
+            @"([expectedName]) => {
+                const label = document.querySelector('.order-summary .total-info .selected-shipping-method');
+                return !!label && !!label.textContent && label.textContent.toLowerCase().includes(expectedName.toLowerCase());
+            }",
+            new[] { expectedMethodName },
+            new() { Timeout = 5000 });
+        await Task.Delay(200);
     }
 
     private static decimal ParsePrice(string? text)
@@ -110,12 +123,7 @@ public class ShippingMethodAndFreeDeliveryTests : CheckoutTestBase
         var secondRadio = secondCard.Locator("input[type='radio']");
         TestContext.WriteLine($"Selecting second shipping method: '{secondMethodName}' (£{secondMethodFee:F2})");
 
-        var totalsResponseTask = Page.WaitForResponseAsync(
-            r => r.Url.Contains("UpdateShippingMethodOrderTotals", StringComparison.OrdinalIgnoreCase) && r.Status == 200,
-            new() { Timeout = 10000 });
-        await secondCard.ClickAsync();
-        await totalsResponseTask;
-        await Task.Delay(300);
+        await SelectShippingCardAndWaitForSummaryAsync(Page, secondCard, secondMethodName);
 
         Assert.That(await secondRadio.IsCheckedAsync(), Is.True, $"Clicking card for '{secondMethodName}' should check its radio button.");
 
@@ -133,7 +141,7 @@ public class ShippingMethodAndFreeDeliveryTests : CheckoutTestBase
         await nextBtn.ClickAsync();
         await Page.WaitForURLAsync(
             url => url.Contains("/checkout/paymentmethod", StringComparison.OrdinalIgnoreCase),
-            new() { Timeout = 15000 });
+            new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
 
         // 3. Return to Cart and confirm the stored shipping option is shown in Order Totals
         var cartUrl = $"{Settings.BaseUrl.TrimEnd('/')}/cart";
@@ -236,6 +244,7 @@ public class ShippingMethodAndFreeDeliveryTests : CheckoutTestBase
         var foundEligible = false;
         var foundIneligible = false;
         var eligibleIndex = -1;
+        string? eligibleName = null;
         var ineligibleIndex = -1;
         string? ineligibleName = null;
         decimal ineligibleFee = 0m;
@@ -254,7 +263,10 @@ public class ShippingMethodAndFreeDeliveryTests : CheckoutTestBase
             {
                 foundEligible = true;
                 if (eligibleIndex < 0)
+                {
                     eligibleIndex = i;
+                    eligibleName = name;
+                }
                 Assert.That(fee, Is.EqualTo(0m),
                     $"Eligible shipping method '{name}' should be free (£0.00) when subtotal (£{updatedSubtotal:F2}) exceeds £{threshold:F2}.");
             }
@@ -275,40 +287,25 @@ public class ShippingMethodAndFreeDeliveryTests : CheckoutTestBase
         Assert.That(foundEligible, Is.True, $"Expected at least one eligible shipping method ({eligibleMethodsRaw}) on Select Shipping Method.");
         Assert.That(foundIneligible, Is.True, "Expected at least one ineligible shipping method (e.g. Royal Mail Tracked 24) on Select Shipping Method.");
 
-        // Switch to ineligible shipping method: totals update and free delivery message hides
-        var ineligibleResponseTask = Page.WaitForResponseAsync(
-            r => r.Url.Contains("UpdateShippingMethodOrderTotals", StringComparison.OrdinalIgnoreCase) && r.Status == 200,
-            new() { Timeout = 10000 });
-        await cards.Nth(ineligibleIndex).ClickAsync();
-        await ineligibleResponseTask;
-        await Task.Delay(300);
+        // Switch to ineligible shipping method: totals update client-side and free delivery message hides
+        await SelectShippingCardAndWaitForSummaryAsync(Page, cards.Nth(ineligibleIndex), ineligibleName!);
 
         Assert.That(await Page.Locator(".order-summary .spend-more-row").CountAsync(), Is.EqualTo(0),
             $"Free delivery message should be hidden while ineligible shipping method '{ineligibleName}' is selected.");
 
         // Switch back to eligible shipping method: free delivery message reappears
-        var eligibleResponseTask = Page.WaitForResponseAsync(
-            r => r.Url.Contains("UpdateShippingMethodOrderTotals", StringComparison.OrdinalIgnoreCase) && r.Status == 200,
-            new() { Timeout = 10000 });
-        await cards.Nth(eligibleIndex).ClickAsync();
-        await eligibleResponseTask;
-        await Task.Delay(300);
+        await SelectShippingCardAndWaitForSummaryAsync(Page, cards.Nth(eligibleIndex), eligibleName!);
 
         var reappearedMsg = (await Page.Locator(".order-summary .spend-more-row").First.InnerTextAsync()).Trim();
         Assert.That(reappearedMsg, Does.Contain(eligibleMethodNames[0]).IgnoreCase,
             "Free delivery message should reappear when switching back to an eligible shipping method.");
 
-        // Select the ineligible shipping method again, persist it, and verify cart totals + hidden banner
-        var reselectIneligibleTask = Page.WaitForResponseAsync(
-            r => r.Url.Contains("UpdateShippingMethodOrderTotals", StringComparison.OrdinalIgnoreCase) && r.Status == 200,
-            new() { Timeout = 10000 });
-        await cards.Nth(ineligibleIndex).ClickAsync();
-        await reselectIneligibleTask;
-        await Task.Delay(250);
+        // Select the ineligible shipping method again, persist it via Next, and verify cart totals + hidden banner
+        await SelectShippingCardAndWaitForSummaryAsync(Page, cards.Nth(ineligibleIndex), ineligibleName!);
         await Page.Locator(".shipping-method-page button[name='nextstep']").First.ClickAsync();
         await Page.WaitForURLAsync(
             url => url.Contains("/checkout/paymentmethod", StringComparison.OrdinalIgnoreCase),
-            new() { Timeout = 15000 });
+            new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
 
         await Page.GotoAsync(cartUrl, new() { WaitUntil = WaitUntilState.Load });
         await navigator.DismissCookieBarAsync(Page);

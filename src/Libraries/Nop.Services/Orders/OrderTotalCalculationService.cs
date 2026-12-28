@@ -1202,6 +1202,71 @@ public partial class OrderTotalCalculationService : IOrderTotalCalculationServic
     }
 
     /// <summary>
+    /// Gets the default shipping option for a cart when no shipping option has been explicitly selected
+    /// </summary>
+    /// <param name="cart">Cart</param>
+    /// <returns>
+    /// A task that represents the asynchronous operation
+    /// The task result contains the default shipping option, or null if none can be determined
+    /// </returns>
+    public virtual async Task<ShippingOption> GetDefaultShippingOptionAsync(IList<ShoppingCartItem> cart)
+    {
+        if (cart == null || !cart.Any())
+            return null;
+
+        if (!await _shoppingCartService.ShoppingCartRequiresShippingAsync(cart))
+            return null;
+
+        var customer = await _customerService.GetShoppingCartCustomerAsync(cart);
+        var currentCustomer = customer ?? await _workContext.GetCurrentCustomerAsync();
+        var store = await _storeContext.GetCurrentStoreAsync();
+
+        var shippingRateComputationMethods = await _shippingPluginManager.LoadActivePluginsAsync(currentCustomer, store.Id);
+        if (!shippingRateComputationMethods.Any())
+            return null;
+
+        Address shippingAddress = null;
+        if (customer != null)
+            shippingAddress = await _customerService.GetCustomerShippingAddressAsync(customer);
+
+        var usedOriginFallback = false;
+        if (shippingAddress == null && _shippingSettings.ShippingOriginAddressId > 0)
+        {
+            shippingAddress = await _addressService.GetAddressByIdAsync(_shippingSettings.ShippingOriginAddressId);
+            usedOriginFallback = shippingAddress != null;
+        }
+
+        var getShippingOptionResponse = await _shippingService.GetShippingOptionsAsync(cart, shippingAddress, currentCustomer, storeId: store.Id);
+        if ((!getShippingOptionResponse.Success || !getShippingOptionResponse.ShippingOptions.Any()) && usedOriginFallback)
+            getShippingOptionResponse = await _shippingService.GetShippingOptionsAsync(cart, null, currentCustomer, storeId: store.Id);
+
+        if (!getShippingOptionResponse.Success || !getShippingOptionResponse.ShippingOptions.Any())
+            return null;
+
+        if (getShippingOptionResponse.ShippingOptions.Count == 1)
+            return getShippingOptionResponse.ShippingOptions[0];
+
+        if (_shippingSettings.ShippingSorting == ShippingSortingEnum.ShippingCost)
+        {
+            var ratedOptions = new List<(ShippingOption option, decimal rate)>(getShippingOptionResponse.ShippingOptions.Count);
+            foreach (var option in getShippingOptionResponse.ShippingOptions)
+            {
+                var (adjustedRate, _) = await AdjustShippingRateAsync(option.Rate, cart, option);
+                ratedOptions.Add((option, adjustedRate));
+            }
+
+            return ratedOptions
+                .OrderBy(x => x.rate)
+                .ThenBy(x => x.option.DisplayOrder ?? 0)
+                .First().option;
+        }
+
+        return getShippingOptionResponse.ShippingOptions
+            .OrderBy(option => option.DisplayOrder ?? 0)
+            .First();
+    }
+
+    /// <summary>
     /// Gets shopping cart shipping total
     /// </summary>
     /// <param name="cart">Cart</param>
@@ -1238,52 +1303,66 @@ public partial class OrderTotalCalculationService : IOrderTotalCalculationServic
         if (customer != null)
             shippingOption = await _genericAttributeService.GetAttributeAsync<ShippingOption>(customer, NopCustomerDefaults.SelectedShippingOptionAttribute, store.Id);
 
-        var isFreeShipping = await IsFreeShippingAsync(cart, null, shippingOption);
-        if (isFreeShipping)
-            return (decimal.Zero, taxRate, appliedDiscounts);
-
         if (shippingOption != null)
         {
+            if (await IsFreeShippingAsync(cart, null, shippingOption))
+                return (decimal.Zero, taxRate, appliedDiscounts);
+
             //use last shipping option (get from cache)
             (shippingTotal, appliedDiscounts) = await AdjustShippingRateAsync(shippingOption.Rate, cart, shippingOption);
         }
         else
         {
-            //use fixed rate (if possible)
-            Address shippingAddress = null;
-            if (customer != null)
-                shippingAddress = await _customerService.GetCustomerShippingAddressAsync(customer);
+            if (await IsFreeShippingAsync(cart, null, null))
+                return (decimal.Zero, taxRate, appliedDiscounts);
 
-            var shippingRateComputationMethods = await _shippingPluginManager.LoadActivePluginsAsync(await _workContext.GetCurrentCustomerAsync(), store.Id);
-            if (!shippingRateComputationMethods.Any() && !_shippingSettings.AllowPickupInStore)
-                throw new NopException("Shipping rate computation method could not be loaded");
-
-            if (shippingRateComputationMethods.Count == 1)
+            //try to resolve default shipping option (handles multiple methods, multiple active providers, and method-restricted free shipping over X)
+            var defaultShippingOption = await GetDefaultShippingOptionAsync(cart);
+            if (defaultShippingOption != null)
             {
-                var shippingRateComputationMethod = shippingRateComputationMethods[0];
+                if (await IsFreeShippingAsync(cart, null, defaultShippingOption))
+                    return (decimal.Zero, taxRate, appliedDiscounts);
 
-                var shippingOptionRequests = (await _shippingService.CreateShippingOptionRequestsAsync(cart,
-                    shippingAddress,
-                    store.Id)).shipmentPackages;
+                (shippingTotal, appliedDiscounts) = await AdjustShippingRateAsync(defaultShippingOption.Rate, cart, defaultShippingOption);
+            }
+            else
+            {
+                //use fixed rate (if possible)
+                Address shippingAddress = null;
+                if (customer != null)
+                    shippingAddress = await _customerService.GetCustomerShippingAddressAsync(customer);
 
-                decimal? fixedRate = null;
-                foreach (var shippingOptionRequest in shippingOptionRequests)
+                var shippingRateComputationMethods = await _shippingPluginManager.LoadActivePluginsAsync(await _workContext.GetCurrentCustomerAsync(), store.Id);
+                if (!shippingRateComputationMethods.Any() && !_shippingSettings.AllowPickupInStore)
+                    throw new NopException("Shipping rate computation method could not be loaded");
+
+                if (shippingRateComputationMethods.Count == 1)
                 {
-                    //calculate fixed rates for each request-package
-                    var fixedRateTmp = await shippingRateComputationMethod.GetFixedRateAsync(shippingOptionRequest);
-                    if (!fixedRateTmp.HasValue)
-                        continue;
+                    var shippingRateComputationMethod = shippingRateComputationMethods[0];
 
-                    if (!fixedRate.HasValue)
-                        fixedRate = decimal.Zero;
+                    var shippingOptionRequests = (await _shippingService.CreateShippingOptionRequestsAsync(cart,
+                        shippingAddress,
+                        store.Id)).shipmentPackages;
 
-                    fixedRate += fixedRateTmp.Value;
-                }
+                    decimal? fixedRate = null;
+                    foreach (var shippingOptionRequest in shippingOptionRequests)
+                    {
+                        //calculate fixed rates for each request-package
+                        var fixedRateTmp = await shippingRateComputationMethod.GetFixedRateAsync(shippingOptionRequest);
+                        if (!fixedRateTmp.HasValue)
+                            continue;
 
-                if (fixedRate.HasValue)
-                {
-                    //adjust shipping rate
-                    (shippingTotal, appliedDiscounts) = await AdjustShippingRateAsync(fixedRate.Value, cart);
+                        if (!fixedRate.HasValue)
+                            fixedRate = decimal.Zero;
+
+                        fixedRate += fixedRateTmp.Value;
+                    }
+
+                    if (fixedRate.HasValue)
+                    {
+                        //adjust shipping rate
+                        (shippingTotal, appliedDiscounts) = await AdjustShippingRateAsync(fixedRate.Value, cart);
+                    }
                 }
             }
         }
@@ -1332,52 +1411,66 @@ public partial class OrderTotalCalculationService : IOrderTotalCalculationServic
         if (customer != null)
             shippingOption = await _genericAttributeService.GetAttributeAsync<ShippingOption>(customer, NopCustomerDefaults.SelectedShippingOptionAttribute, store.Id);
 
-        var isFreeShipping = await IsFreeShippingAsync(cart, null, shippingOption);
-        if (isFreeShipping)
-            return (decimal.Zero, decimal.Zero, taxRate, appliedDiscounts);
-
         if (shippingOption != null)
         {
+            if (await IsFreeShippingAsync(cart, null, shippingOption))
+                return (decimal.Zero, decimal.Zero, taxRate, appliedDiscounts);
+
             //use last shipping option (get from cache)
             (shippingTotal, appliedDiscounts) = await AdjustShippingRateAsync(shippingOption.Rate, cart, shippingOption);
         }
         else
         {
-            //use fixed rate (if possible)
-            Address shippingAddress = null;
-            if (customer != null)
-                shippingAddress = await _customerService.GetCustomerShippingAddressAsync(customer);
+            if (await IsFreeShippingAsync(cart, null, null))
+                return (decimal.Zero, decimal.Zero, taxRate, appliedDiscounts);
 
-            var shippingRateComputationMethods = await _shippingPluginManager.LoadActivePluginsAsync(await _workContext.GetCurrentCustomerAsync(), store.Id);
-            if (!shippingRateComputationMethods.Any() && !_shippingSettings.AllowPickupInStore)
-                throw new NopException("Shipping rate computation method could not be loaded");
-
-            if (shippingRateComputationMethods.Count == 1)
+            //try to resolve default shipping option (handles multiple methods, multiple active providers, and method-restricted free shipping over X)
+            var defaultShippingOption = await GetDefaultShippingOptionAsync(cart);
+            if (defaultShippingOption != null)
             {
-                var shippingRateComputationMethod = shippingRateComputationMethods[0];
+                if (await IsFreeShippingAsync(cart, null, defaultShippingOption))
+                    return (decimal.Zero, decimal.Zero, taxRate, appliedDiscounts);
 
-                var shippingOptionRequests = (await _shippingService.CreateShippingOptionRequestsAsync(cart,
-                    shippingAddress,
-                    store.Id)).shipmentPackages;
+                (shippingTotal, appliedDiscounts) = await AdjustShippingRateAsync(defaultShippingOption.Rate, cart, defaultShippingOption);
+            }
+            else
+            {
+                //use fixed rate (if possible)
+                Address shippingAddress = null;
+                if (customer != null)
+                    shippingAddress = await _customerService.GetCustomerShippingAddressAsync(customer);
 
-                decimal? fixedRate = null;
-                foreach (var shippingOptionRequest in shippingOptionRequests)
+                var shippingRateComputationMethods = await _shippingPluginManager.LoadActivePluginsAsync(await _workContext.GetCurrentCustomerAsync(), store.Id);
+                if (!shippingRateComputationMethods.Any() && !_shippingSettings.AllowPickupInStore)
+                    throw new NopException("Shipping rate computation method could not be loaded");
+
+                if (shippingRateComputationMethods.Count == 1)
                 {
-                    //calculate fixed rates for each request-package
-                    var fixedRateTmp = await shippingRateComputationMethod.GetFixedRateAsync(shippingOptionRequest);
-                    if (!fixedRateTmp.HasValue)
-                        continue;
+                    var shippingRateComputationMethod = shippingRateComputationMethods[0];
 
-                    if (!fixedRate.HasValue)
-                        fixedRate = decimal.Zero;
+                    var shippingOptionRequests = (await _shippingService.CreateShippingOptionRequestsAsync(cart,
+                        shippingAddress,
+                        store.Id)).shipmentPackages;
 
-                    fixedRate += fixedRateTmp.Value;
-                }
+                    decimal? fixedRate = null;
+                    foreach (var shippingOptionRequest in shippingOptionRequests)
+                    {
+                        //calculate fixed rates for each request-package
+                        var fixedRateTmp = await shippingRateComputationMethod.GetFixedRateAsync(shippingOptionRequest);
+                        if (!fixedRateTmp.HasValue)
+                            continue;
 
-                if (fixedRate.HasValue)
-                {
-                    //adjust shipping rate
-                    (shippingTotal, appliedDiscounts) = await AdjustShippingRateAsync(fixedRate.Value, cart);
+                        if (!fixedRate.HasValue)
+                            fixedRate = decimal.Zero;
+
+                        fixedRate += fixedRateTmp.Value;
+                    }
+
+                    if (fixedRate.HasValue)
+                    {
+                        //adjust shipping rate
+                        (shippingTotal, appliedDiscounts) = await AdjustShippingRateAsync(fixedRate.Value, cart);
+                    }
                 }
             }
         }

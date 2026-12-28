@@ -2,11 +2,13 @@ using AwesomeAssertions;
 using System.Collections.Generic;
 using System.ComponentModel;
 using Nop.Core;
+using Nop.Core.Domain.Discounts;
 using Nop.Core.Domain.Orders;
 using Nop.Data;
 using Nop.Services.Catalog;
 using Nop.Services.Common;
 using Nop.Services.Customers;
+using Nop.Services.Discounts;
 using Nop.Core.Domain.Customers;
 using Nop.Services.Localization;
 using Nop.Services.Orders;
@@ -154,10 +156,44 @@ public class ShoppingCartModelFactoryTests : WebTest
         model.OrderTotal.Should().Be("$1,200.00");
 
         model.GiftCards.Any().Should().BeFalse();
-        model.Shipping.Should().Be("$0.00");
+        model.Shipping.Should().Be("Free");
         model.Tax.Should().Be("$0.00");
         model.WillEarnRewardPoints.Should().Be(120);
         model.IsPickupInStore.Should().BeFalse();
+    }
+
+    [Test]
+    public async Task CanPrepareMiniShoppingCartModelWithDiscountAndFreeShipping()
+    {
+        var discountService = GetService<IDiscountService>();
+        var discount = new Discount
+        {
+            Name = "Test Mini Cart Subtotal Discount",
+            IsActive = true,
+            DiscountType = DiscountType.AssignedToOrderSubTotal,
+            UsePercentage = false,
+            DiscountAmount = 50m,
+            RequiresCouponCode = false
+        };
+        await discountService.InsertDiscountAsync(discount);
+
+        try
+        {
+            var model = await _shoppingCartModelFactory.PrepareMiniShoppingCartModelAsync();
+
+            model.SubTotal.Should().Be("$1,200.00");
+            model.Discount.Should().Be("-$50.00");
+            model.DiscountValue.Should().Be(50m);
+            model.RequiresShipping.Should().BeTrue();
+            model.Shipping.Should().Be("Free");
+            model.IsFreeShipping.Should().BeTrue();
+            model.OrderTotal.Should().Be("$1,150.00");
+            model.OrderTotalValue.Should().Be(1150m);
+        }
+        finally
+        {
+            await discountService.DeleteDiscountAsync(discount);
+        }
     }
 
     [Test]

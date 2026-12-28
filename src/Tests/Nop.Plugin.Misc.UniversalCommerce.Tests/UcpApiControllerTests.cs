@@ -53,6 +53,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
         private readonly Mock<IStoreContext> _storeContextMock;
         private readonly Mock<IWorkContext> _workContextMock;
         private readonly SeoSettings _seoSettings;
+        private readonly Mock<IUcpPlatformVersionResolver> _platformVersionResolverMock;
         private readonly Mock<ILogger> _loggerMock;
         private readonly UcpSettings _ucpSettings;
         private readonly UcpApiController _controller;
@@ -72,6 +73,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
             _storeContextMock = new Mock<IStoreContext>();
             _workContextMock = new Mock<IWorkContext>();
             _seoSettings = new SeoSettings { WwwRequirement = WwwRequirement.WithWww };
+            _platformVersionResolverMock = new Mock<IUcpPlatformVersionResolver>();
             _loggerMock = new Mock<ILogger>();
             _ucpSettings = new UcpSettings
             {
@@ -116,6 +118,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
                 _storeContextMock.Object,
                 _workContextMock.Object,
                 _seoSettings,
+                _platformVersionResolverMock.Object,
                 _loggerMock.Object,
                 _ucpSettings);
 
@@ -141,6 +144,10 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
 
             var ucp = (JObject)manifest["ucp"]!;
             Assert.Equal("2026-08-25", ucp["version"]!.Value<string>());
+            Assert.NotNull(ucp["supported_versions"]);
+            Assert.Equal(
+                "https://www.rosecottagecroft.co.uk/.well-known/ucp/2026-04-08",
+                ucp["supported_versions"]!["2026-04-08"]!.Value<string>());
             Assert.NotNull(ucp["payment_handlers"]);
             Assert.Empty((JObject)ucp["payment_handlers"]!);
 
@@ -311,6 +318,151 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
             Assert.NotNull(UcpApiController.TryParsePublicKeys(settings.PublicSigningKeysJson));
             Assert.NotNull(settings.ManifestLastModifiedUtc);
             settingServiceMock.Verify(x => x.SaveSettingAsync(settings, 0), Times.Once);
+        }
+
+        [Fact]
+        public async Task GetVersionedManifest_Returns20260408LeafProfile_WithVersionPinnedEndpointAndSigningKeys()
+        {
+            _ucpSettings.PublicSigningKeysJson = """[{"kty":"EC","crv":"P-256","kid":"rcc-2026-01","use":"sig","alg":"ES256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}]""";
+            _ucpSettings.ManifestLastModifiedUtc = new DateTime(2026, 12, 28, 9, 0, 0, DateTimeKind.Utc);
+
+            var result = await _controller.GetVersionedManifest("2026-04-08") as ContentResult;
+
+            Assert.NotNull(result);
+            var manifest = JObject.Parse(result!.Content!);
+            var ucp = (JObject)manifest["ucp"]!;
+
+            Assert.Equal("2026-04-08", ucp["version"]!.Value<string>());
+            Assert.Null(ucp["supported_versions"]);
+
+            var shopping = (JObject)Assert.Single((JArray)ucp["services"]!["dev.ucp.shopping"]!);
+            Assert.Equal("2026-04-08", shopping["version"]!.Value<string>());
+            Assert.Equal("https://www.rosecottagecroft.co.uk/api/ucp/2026-04-08", shopping["endpoint"]!.Value<string>());
+            Assert.Equal("https://ucp.dev/2026-04-08/services/shopping/rest.openapi.json", shopping["schema"]!.Value<string>());
+
+            var cartCap = (JObject)Assert.Single((JArray)ucp["capabilities"]!["dev.ucp.shopping.cart"]!);
+            Assert.Equal("2026-04-08", cartCap["version"]!.Value<string>());
+            Assert.Equal("https://ucp.dev/2026-04-08/schemas/shopping/cart.json", cartCap["schema"]!.Value<string>());
+
+            // 2026-04-08 uses top-level "signing_keys"
+            Assert.NotNull(manifest["signing_keys"]);
+            Assert.Null(manifest["keys"]);
+            Assert.False(string.IsNullOrEmpty(_controller.Response.Headers["ETag"]));
+        }
+
+        [Fact]
+        public async Task GetVersionedManifest_Returns404VersionUnsupported_ForUnknownVersion()
+        {
+            var result = await _controller.GetVersionedManifest("2026-01-11") as ObjectResult;
+
+            Assert.NotNull(result);
+            Assert.Equal(StatusCodes.Status404NotFound, result!.StatusCode);
+            var error = Assert.IsType<UcpErrorResponse>(result.Value);
+            Assert.Equal("version_unsupported", error.Messages.Single().Code);
+        }
+
+        [Fact]
+        public async Task CreateCart_EchoesNegotiated20260408Version_WhenUcpAgentHeaderDeclares20260408()
+        {
+            var cartGuid = Guid.NewGuid();
+            var cartCustomer = new Customer { Id = 44, CustomerGuid = cartGuid };
+            var product = new Product { Id = 101, Sku = "SKU-1", Name = "Soap", Price = 5.00m, Published = true, ManageInventoryMethodId = (int)ManageInventoryMethod.DontManageStock };
+
+            _controller.HttpContext.Request.Path = "/api/ucp/v1/carts";
+            _controller.HttpContext.Request.Headers["UCP-Agent"] = "profile=\"https://shopping.google.com/.well-known/ucp\"";
+            _platformVersionResolverMock
+                .Setup(x => x.ResolvePlatformVersionAsync("profile=\"https://shopping.google.com/.well-known/ucp\"", default))
+                .ReturnsAsync("2026-04-08");
+
+            _productServiceMock.Setup(x => x.GetProductBySkuAsync("SKU-1")).ReturnsAsync(product);
+            _productServiceMock.Setup(x => x.GetProductByIdAsync(101)).ReturnsAsync(product);
+            _customerServiceMock.Setup(x => x.InsertGuestCustomerAsync()).ReturnsAsync(cartCustomer);
+            _shoppingCartServiceMock
+                .Setup(x => x.AddToCartAsync(cartCustomer, product, ShoppingCartType.ShoppingCart, 1, null, 0m, null, null, 1, true, null))
+                .ReturnsAsync(new List<string>());
+            _shoppingCartServiceMock
+                .Setup(x => x.GetShoppingCartAsync(cartCustomer, ShoppingCartType.ShoppingCart, 1, null, null, null))
+                .ReturnsAsync(new List<ShoppingCartItem> { new() { Id = 1, ProductId = 101, Quantity = 1 } });
+
+            var request = new UcpCartRequest
+            {
+                LineItems = new List<UcpCartLineItemInput> { new() { Item = new UcpCartItemInput { Id = "SKU-1" }, Quantity = 1 } }
+            };
+
+            var result = await _controller.CreateCart(request) as ObjectResult;
+
+            Assert.NotNull(result);
+            Assert.Equal(StatusCodes.Status201Created, result!.StatusCode);
+            var cart = Assert.IsType<UcpCartResponse>(result.Value);
+            Assert.Equal("2026-04-08", cart.Ucp.Version);
+            Assert.Equal("2026-04-08", cart.Ucp.Capabilities!["dev.ucp.shopping.cart"].Single().Version);
+        }
+
+        [Fact]
+        public async Task CreateCart_Pins20260408VersionAndLocation_WhenCalledOnVersionedRoute()
+        {
+            var cartGuid = Guid.NewGuid();
+            var cartCustomer = new Customer { Id = 45, CustomerGuid = cartGuid };
+            var product = new Product { Id = 101, Sku = "SKU-1", Name = "Soap", Price = 5.00m, Published = true, ManageInventoryMethodId = (int)ManageInventoryMethod.DontManageStock };
+
+            _controller.HttpContext.Request.Path = "/api/ucp/2026-04-08/carts";
+            _productServiceMock.Setup(x => x.GetProductBySkuAsync("SKU-1")).ReturnsAsync(product);
+            _productServiceMock.Setup(x => x.GetProductByIdAsync(101)).ReturnsAsync(product);
+            _customerServiceMock.Setup(x => x.InsertGuestCustomerAsync()).ReturnsAsync(cartCustomer);
+            _shoppingCartServiceMock
+                .Setup(x => x.AddToCartAsync(cartCustomer, product, ShoppingCartType.ShoppingCart, 1, null, 0m, null, null, 1, true, null))
+                .ReturnsAsync(new List<string>());
+            _shoppingCartServiceMock
+                .Setup(x => x.GetShoppingCartAsync(cartCustomer, ShoppingCartType.ShoppingCart, 1, null, null, null))
+                .ReturnsAsync(new List<ShoppingCartItem> { new() { Id = 1, ProductId = 101, Quantity = 1 } });
+
+            var request = new UcpCartRequest
+            {
+                LineItems = new List<UcpCartLineItemInput> { new() { Item = new UcpCartItemInput { Id = "SKU-1" }, Quantity = 1 } }
+            };
+
+            var result = await _controller.CreateCart(request) as ObjectResult;
+
+            Assert.NotNull(result);
+            Assert.Equal(StatusCodes.Status201Created, result!.StatusCode);
+            var cart = Assert.IsType<UcpCartResponse>(result.Value);
+            Assert.Equal("2026-04-08", cart.Ucp.Version);
+            Assert.Equal($"https://www.rosecottagecroft.co.uk/api/ucp/2026-04-08/carts/cart_{cartGuid:N}", _controller.Response.Headers["Location"]);
+            _platformVersionResolverMock.Verify(x => x.ResolvePlatformVersionAsync(It.IsAny<string>(), default), Times.Never);
+        }
+
+        [Fact]
+        public async Task CreateCart_Returns422VersionUnsupported_WhenPlatformVersionOlderThan20260408()
+        {
+            _controller.HttpContext.Request.Path = "/api/ucp/v1/carts";
+            _controller.HttpContext.Request.Headers["UCP-Agent"] = "profile=\"https://legacy.example/profile.json\"";
+            _platformVersionResolverMock
+                .Setup(x => x.ResolvePlatformVersionAsync("profile=\"https://legacy.example/profile.json\"", default))
+                .ReturnsAsync("2026-01-11");
+
+            var request = new UcpCartRequest
+            {
+                LineItems = new List<UcpCartLineItemInput> { new() { Item = new UcpCartItemInput { Id = "SKU-1" }, Quantity = 1 } }
+            };
+
+            var result = await _controller.CreateCart(request) as ObjectResult;
+
+            Assert.NotNull(result);
+            Assert.Equal(StatusCodes.Status422UnprocessableEntity, result!.StatusCode);
+            var error = Assert.IsType<UcpErrorResponse>(result.Value);
+            Assert.Equal("version_unsupported", error.Messages.Single().Code);
+        }
+
+        [Fact]
+        public void UcpPlatformVersionResolver_ExtractsProfileUrlFromRfc8941Header()
+        {
+            Assert.Equal(
+                "https://agent.example/profiles/2026-04-08/shopping.json",
+                UcpPlatformVersionResolver.ExtractProfileUrl("profile=\"https://agent.example/profiles/2026-04-08/shopping.json\""));
+            Assert.Equal(
+                "https://agent.example/ucp.json",
+                UcpPlatformVersionResolver.ExtractProfileUrl("agent=\"google\", profile=\"https://agent.example/ucp.json\""));
+            Assert.Null(UcpPlatformVersionResolver.ExtractProfileUrl("invalid-header"));
         }
 
         [Fact]

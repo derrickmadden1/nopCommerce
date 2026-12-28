@@ -19,6 +19,7 @@ using Nop.Core.Domain.Seo;
 using Nop.Core.Domain.Stores;
 using Nop.Plugin.Misc.UniversalCommerce.Domain;
 using Nop.Plugin.Misc.UniversalCommerce.Extensions;
+using Nop.Plugin.Misc.UniversalCommerce.Infrastructure;
 using Nop.Plugin.Misc.UniversalCommerce.Models;
 using Nop.Services.Catalog;
 using Nop.Services.Common;
@@ -37,6 +38,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
     {
         public const string ShoppingServiceName = "dev.ucp.shopping";
         public const string CartCapabilityName = "dev.ucp.shopping.cart";
+        public const string LegacyCartProtocolVersion = "2026-04-08";
 
         private const string CartIdPrefix = "cart_";
         private const string UcpCartStatusAttributeKey = "UcpCart.Status";
@@ -57,6 +59,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
         private readonly IStoreContext _storeContext;
         private readonly IWorkContext _workContext;
         private readonly SeoSettings _seoSettings;
+        private readonly IUcpPlatformVersionResolver _platformVersionResolver;
         private readonly ILogger _logger;
         private readonly UcpSettings _ucpSettings;
 
@@ -74,6 +77,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             IStoreContext storeContext,
             IWorkContext workContext,
             SeoSettings seoSettings,
+            IUcpPlatformVersionResolver platformVersionResolver,
             ILogger logger,
             UcpSettings ucpSettings)
         {
@@ -90,6 +94,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             _storeContext = storeContext;
             _workContext = workContext;
             _seoSettings = seoSettings;
+            _platformVersionResolver = platformVersionResolver;
             _logger = logger;
             _ucpSettings = ucpSettings;
         }
@@ -100,59 +105,129 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
         [HttpHead]
         public async Task<IActionResult> GetManifest()
         {
-            var version = _ucpSettings.GetEffectiveProtocolVersion();
+            var primaryVersion = _ucpSettings.GetEffectiveProtocolVersion();
+            return await BuildManifestResultAsync(primaryVersion, isRootProfile: true);
+        }
+
+        [HttpGet]
+        [HttpHead]
+        public async Task<IActionResult> GetVersionedManifest(string version)
+        {
+            var primaryVersion = _ucpSettings.GetEffectiveProtocolVersion();
             var origin = await GetCanonicalOriginAsync();
 
             if (!_ucpSettings.Enabled)
             {
                 return BuildUcpErrorResult(
                     StatusCodes.Status404NotFound,
-                    version,
+                    primaryVersion,
                     code: "not_found",
                     content: "Universal Commerce Protocol endpoints are currently disabled.",
                     severity: "unrecoverable",
                     continueUrl: origin);
             }
 
+            var requested = version?.Trim() ?? string.Empty;
+            var supportedVersions = GetSupportedProtocolVersions();
+            if (!supportedVersions.Contains(requested, StringComparer.Ordinal))
+            {
+                return BuildUcpErrorResult(
+                    StatusCodes.Status404NotFound,
+                    primaryVersion,
+                    code: "version_unsupported",
+                    content: $"UCP profile version '{requested}' is not supported. Supported versions: {string.Join(", ", supportedVersions)}.",
+                    severity: "unrecoverable",
+                    continueUrl: origin);
+            }
+
+            return await BuildManifestResultAsync(requested, isRootProfile: false);
+        }
+
+        private async Task<IActionResult> BuildManifestResultAsync(string manifestVersion, bool isRootProfile)
+        {
+            var primaryVersion = _ucpSettings.GetEffectiveProtocolVersion();
+            var origin = await GetCanonicalOriginAsync();
+
+            if (!_ucpSettings.Enabled)
+            {
+                return BuildUcpErrorResult(
+                    StatusCodes.Status404NotFound,
+                    manifestVersion,
+                    code: "not_found",
+                    content: "Universal Commerce Protocol endpoints are currently disabled.",
+                    severity: "unrecoverable",
+                    continueUrl: origin);
+            }
+
+            var endpointBase = string.Equals(manifestVersion, primaryVersion, StringComparison.Ordinal)
+                ? $"{origin}/api/ucp/v1"
+                : $"{origin}/api/ucp/{manifestVersion}";
+
+            var ucpSection = new Dictionary<string, object>
+            {
+                ["version"] = manifestVersion
+            };
+
+            if (isRootProfile)
+            {
+                var olderVersions = GetSupportedProtocolVersions()
+                    .Where(v => !string.Equals(v, manifestVersion, StringComparison.Ordinal))
+                    .ToList();
+
+                if (olderVersions.Count > 0)
+                {
+                    var supportedMap = new Dictionary<string, string>();
+                    foreach (var v in olderVersions)
+                    {
+                        supportedMap[v] = $"{origin}/.well-known/ucp/{v}";
+                    }
+                    ucpSection["supported_versions"] = supportedMap;
+                }
+            }
+
+            ucpSection["services"] = new Dictionary<string, object>
+            {
+                [ShoppingServiceName] = new[]
+                {
+                    new Dictionary<string, object>
+                    {
+                        ["version"] = manifestVersion,
+                        ["spec"] = $"https://ucp.dev/{manifestVersion}/specification/overview",
+                        ["transport"] = "rest",
+                        ["schema"] = $"https://ucp.dev/{manifestVersion}/services/shopping/rest.openapi.json",
+                        ["endpoint"] = endpointBase
+                    }
+                }
+            };
+
+            ucpSection["capabilities"] = new Dictionary<string, object>
+            {
+                [CartCapabilityName] = new[]
+                {
+                    new Dictionary<string, object>
+                    {
+                        ["version"] = manifestVersion,
+                        ["spec"] = $"https://ucp.dev/{manifestVersion}/specification/shopping/cart",
+                        ["schema"] = $"https://ucp.dev/{manifestVersion}/schemas/shopping/cart.json"
+                    }
+                }
+            };
+
+            ucpSection["payment_handlers"] = new Dictionary<string, object>();
+
             var manifest = new Dictionary<string, object>
             {
-                ["ucp"] = new Dictionary<string, object>
-                {
-                    ["version"] = version,
-                    ["services"] = new Dictionary<string, object>
-                    {
-                        [ShoppingServiceName] = new[]
-                        {
-                            new Dictionary<string, object>
-                            {
-                                ["version"] = version,
-                                ["spec"] = $"https://ucp.dev/{version}/specification/overview",
-                                ["transport"] = "rest",
-                                ["schema"] = $"https://ucp.dev/{version}/services/shopping/rest.openapi.json",
-                                ["endpoint"] = $"{origin}/api/ucp/v1"
-                            }
-                        }
-                    },
-                    ["capabilities"] = new Dictionary<string, object>
-                    {
-                        [CartCapabilityName] = new[]
-                        {
-                            new Dictionary<string, object>
-                            {
-                                ["version"] = version,
-                                ["spec"] = $"https://ucp.dev/{version}/specification/shopping/cart",
-                                ["schema"] = $"https://ucp.dev/{version}/schemas/shopping/cart.json"
-                            }
-                        }
-                    },
-                    ["payment_handlers"] = new Dictionary<string, object>()
-                }
+                ["ucp"] = ucpSection
             };
 
             var publicKeys = TryParsePublicKeys(_ucpSettings.PublicSigningKeysJson);
             if (publicKeys != null && publicKeys.Count > 0)
             {
-                manifest["keys"] = publicKeys;
+                // UCP 2026-08-25 uses top-level "keys"; UCP 2026-04-08 uses top-level "signing_keys"
+                var keysPropertyName = string.CompareOrdinal(manifestVersion, UcpSettings.DefaultProtocolVersion) < 0
+                    ? "signing_keys"
+                    : "keys";
+                manifest[keysPropertyName] = publicKeys;
             }
 
             var manifestJson = JsonConvert.SerializeObject(manifest);
@@ -178,22 +253,26 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
 
         [HttpPost]
         [Route("api/ucp/v1/carts")]
+        [Route("api/ucp/2026-04-08/carts")]
         public async Task<IActionResult> CreateCart([FromBody] UcpCartRequest? request)
         {
             EchoUcpHeaders();
-            var version = _ucpSettings.GetEffectiveProtocolVersion();
             var origin = await GetCanonicalOriginAsync();
 
             if (!_ucpSettings.Enabled)
             {
                 return BuildUcpErrorResult(
                     StatusCodes.Status404NotFound,
-                    version,
+                    _ucpSettings.GetEffectiveProtocolVersion(),
                     code: "not_found",
                     content: "Universal Commerce Protocol endpoints are currently disabled.",
                     severity: "unrecoverable",
                     continueUrl: origin);
             }
+
+            var (version, apiBasePath, versionError) = await NegotiateProtocolVersionAsync(origin);
+            if (versionError != null)
+                return versionError;
 
             var validationError = ValidateCartRequest(request, version, origin);
             if (validationError != null)
@@ -204,7 +283,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
 
             var (resolvedItems, messages) = await ResolveRequestedLineItemsAsync(request!.LineItems!);
 
-            // Per UCP 2026-08-25: if no requested items can be fulfilled (e.g. out_of_stock / not_found),
+            // Per UCP: if no requested items can be fulfilled (e.g. out_of_stock / not_found),
             // return HTTP 200 OK with ucp.status = "error", canonical messages, and fallback continue_url.
             if (resolvedItems.Count == 0)
             {
@@ -236,31 +315,35 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             await _logger.LogAgentActivityAsync(
                 activityType: "CartCreated",
                 sku: string.Join(",", resolvedItems.Select(x => x.Sku)),
-                message: $"Created UCP cart {cartId} with {resolvedItems.Count} line item(s).",
+                message: $"Created UCP cart {cartId} (version {version}) with {resolvedItems.Count} line item(s).",
                 customer: cartCustomer);
 
-            Response.Headers["Location"] = $"{origin}/api/ucp/v1/carts/{cartId}";
+            Response.Headers["Location"] = $"{origin}{apiBasePath}/carts/{cartId}";
             return StatusCode(StatusCodes.Status201Created, response);
         }
 
         [HttpGet]
         [Route("api/ucp/v1/carts/{id}")]
+        [Route("api/ucp/2026-04-08/carts/{id}")]
         public async Task<IActionResult> GetCart(string id)
         {
             EchoUcpHeaders();
-            var version = _ucpSettings.GetEffectiveProtocolVersion();
             var origin = await GetCanonicalOriginAsync();
 
             if (!_ucpSettings.Enabled)
             {
                 return BuildUcpErrorResult(
                     StatusCodes.Status404NotFound,
-                    version,
+                    _ucpSettings.GetEffectiveProtocolVersion(),
                     code: "not_found",
                     content: "Universal Commerce Protocol endpoints are currently disabled.",
                     severity: "unrecoverable",
                     continueUrl: origin);
             }
+
+            var (version, _, versionError) = await NegotiateProtocolVersionAsync(origin);
+            if (versionError != null)
+                return versionError;
 
             var store = await _storeContext.GetCurrentStoreAsync();
             var storeId = store?.Id ?? 0;
@@ -275,22 +358,26 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
 
         [HttpPut]
         [Route("api/ucp/v1/carts/{id}")]
+        [Route("api/ucp/2026-04-08/carts/{id}")]
         public async Task<IActionResult> UpdateCart(string id, [FromBody] UcpCartRequest? request)
         {
             EchoUcpHeaders();
-            var version = _ucpSettings.GetEffectiveProtocolVersion();
             var origin = await GetCanonicalOriginAsync();
 
             if (!_ucpSettings.Enabled)
             {
                 return BuildUcpErrorResult(
                     StatusCodes.Status404NotFound,
-                    version,
+                    _ucpSettings.GetEffectiveProtocolVersion(),
                     code: "not_found",
                     content: "Universal Commerce Protocol endpoints are currently disabled.",
                     severity: "unrecoverable",
                     continueUrl: origin);
             }
+
+            var (version, _, versionError) = await NegotiateProtocolVersionAsync(origin);
+            if (versionError != null)
+                return versionError;
 
             var validationError = ValidateCartRequest(request, version, origin);
             if (validationError != null)
@@ -332,7 +419,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             await _logger.LogAgentActivityAsync(
                 activityType: "CartUpdated",
                 sku: string.Join(",", resolvedItems.Select(x => x.Sku)),
-                message: $"Updated UCP cart {id} with {resolvedItems.Count} line item(s).",
+                message: $"Updated UCP cart {id} (version {version}) with {resolvedItems.Count} line item(s).",
                 customer: cartCustomer);
 
             return Ok(response);
@@ -340,22 +427,26 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
 
         [HttpPost]
         [Route("api/ucp/v1/carts/{id}/cancel")]
+        [Route("api/ucp/2026-04-08/carts/{id}/cancel")]
         public async Task<IActionResult> CancelCart(string id)
         {
             EchoUcpHeaders();
-            var version = _ucpSettings.GetEffectiveProtocolVersion();
             var origin = await GetCanonicalOriginAsync();
 
             if (!_ucpSettings.Enabled)
             {
                 return BuildUcpErrorResult(
                     StatusCodes.Status404NotFound,
-                    version,
+                    _ucpSettings.GetEffectiveProtocolVersion(),
                     code: "not_found",
                     content: "Universal Commerce Protocol endpoints are currently disabled.",
                     severity: "unrecoverable",
                     continueUrl: origin);
             }
+
+            var (version, _, versionError) = await NegotiateProtocolVersionAsync(origin);
+            if (versionError != null)
+                return versionError;
 
             var store = await _storeContext.GetCurrentStoreAsync();
             var storeId = store?.Id ?? 0;
@@ -990,6 +1081,67 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
 
             parsedUtc = dt;
             return dt <= DateTime.UtcNow;
+        }
+
+        private List<string> GetSupportedProtocolVersions()
+        {
+            var primary = _ucpSettings.GetEffectiveProtocolVersion();
+            var versions = new List<string> { primary };
+            if (!versions.Contains(LegacyCartProtocolVersion, StringComparer.Ordinal) &&
+                string.CompareOrdinal(primary, LegacyCartProtocolVersion) > 0)
+            {
+                versions.Add(LegacyCartProtocolVersion);
+            }
+
+            // Descending order (newest first) for highest-common-version negotiation
+            versions.Sort((a, b) => string.CompareOrdinal(b, a));
+            return versions;
+        }
+
+        private async Task<(string Version, string ApiBasePath, IActionResult? ErrorResult)> NegotiateProtocolVersionAsync(string origin)
+        {
+            var primaryVersion = _ucpSettings.GetEffectiveProtocolVersion();
+            var supportedVersions = GetSupportedProtocolVersions();
+
+            // 1. Version-pinned route (e.g. /api/ucp/2026-04-08/carts) advertised by the supported_versions leaf
+            var path = Request?.Path.Value ?? string.Empty;
+            if (path.StartsWith($"/api/ucp/{LegacyCartProtocolVersion}/", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(path, $"/api/ucp/{LegacyCartProtocolVersion}", StringComparison.OrdinalIgnoreCase))
+            {
+                return (LegacyCartProtocolVersion, $"/api/ucp/{LegacyCartProtocolVersion}", null);
+            }
+
+            // 2. UCP-Agent header profile version negotiation (e.g. UCP-Agent: profile="https://...")
+            string? platformVersion = null;
+            if (Request != null &&
+                Request.Headers.TryGetValue("UCP-Agent", out var ucpAgentHeader) &&
+                !string.IsNullOrWhiteSpace(ucpAgentHeader))
+            {
+                platformVersion = await _platformVersionResolver.ResolvePlatformVersionAsync(
+                    ucpAgentHeader.ToString(),
+                    HttpContext?.RequestAborted ?? default);
+            }
+
+            if (string.IsNullOrWhiteSpace(platformVersion))
+            {
+                return (primaryVersion, "/api/ucp/v1", null);
+            }
+
+            // Pick the highest supported version <= platformVersion
+            var negotiated = supportedVersions.FirstOrDefault(v => string.CompareOrdinal(v, platformVersion) <= 0);
+            if (negotiated == null)
+            {
+                var error = BuildUcpErrorResult(
+                    StatusCodes.Status422UnprocessableEntity,
+                    primaryVersion,
+                    code: "version_unsupported",
+                    content: $"Protocol version '{platformVersion}' is not supported. Supported versions: {string.Join(", ", supportedVersions)}.",
+                    severity: "unrecoverable",
+                    continueUrl: $"{origin}/");
+                return (primaryVersion, "/api/ucp/v1", error);
+            }
+
+            return (negotiated, "/api/ucp/v1", null);
         }
 
         private DateTime GetManifestLastModifiedUtc()

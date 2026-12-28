@@ -105,7 +105,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
             {
                 TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Clicking Guest Checkout button");
                 await guestButton.ClickAsync();
-                await page.WaitForURLAsync(url => !url.Contains("/login", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000 });
+                await page.WaitForURLAsync(url => !url.Contains("/login", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
                 await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
             }
         }
@@ -136,7 +136,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
             TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Submitting returning customer login for {loginEmail}");
             await loginButton.ClickAsync();
 
-            await page.WaitForURLAsync(url => !url.Contains("/login", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000 });
+            await page.WaitForURLAsync(url => !url.Contains("/login", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
             await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
 
             // Ensure returning customer phone is E.164 compliant (+44...) for Square API customer creation
@@ -203,7 +203,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
             TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Clicking Register button from checkout prompt");
             await registerNavBtn.ClickAsync();
 
-            await page.WaitForURLAsync(url => url.Contains("/register", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000 });
+            await page.WaitForURLAsync(url => url.Contains("/register", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
             await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
             await DismissCookieNotificationAsync(page);
 
@@ -238,7 +238,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
             TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Submitting registration for new customer: {regEmail}");
             await registerSubmitBtn.ClickAsync();
 
-            await page.WaitForURLAsync(url => !url.EndsWith("/register", StringComparison.OrdinalIgnoreCase), new() { Timeout = 20000 });
+            await page.WaitForURLAsync(url => !url.EndsWith("/register", StringComparison.OrdinalIgnoreCase), new() { Timeout = 20000, WaitUntil = WaitUntilState.DOMContentLoaded });
             await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
 
             if (page.Url.Contains("registerresult", StringComparison.OrdinalIgnoreCase))
@@ -248,7 +248,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
                 if (await continueBtn.IsVisibleAsync())
                 {
                     await continueBtn.ClickAsync();
-                    await page.WaitForURLAsync(url => !url.Contains("registerresult", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000 });
+                    await page.WaitForURLAsync(url => !url.Contains("registerresult", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
                     await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
                 }
             }
@@ -316,7 +316,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
                 await existingBtn.ScrollIntoViewIfNeededAsync();
                 await Task.Delay(300);
                 await existingBtn.ClickAsync();
-                await page.WaitForURLAsync(url => !url.Contains("/checkout/billingaddress", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000 });
+                await page.WaitForURLAsync(url => !url.Contains("/checkout/billingaddress", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
                 await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
                 TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Selected existing billing address, new url={page.Url}");
                 return;
@@ -327,7 +327,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
                 try
                 {
                     await existingBtn.EvaluateAsync("el => el.click()");
-                    await page.WaitForURLAsync(url => !url.Contains("/checkout/billingaddress", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000 });
+                    await page.WaitForURLAsync(url => !url.Contains("/checkout/billingaddress", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
                     await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
                     TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Selected existing billing address via JS click, new url={page.Url}");
                     return;
@@ -381,7 +381,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
         TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Clicking billing Next button");
         await billingNext.ClickAsync(new() { Force = true });
 
-        await page.WaitForURLAsync(url => !url.Contains("/checkout/billingaddress", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000 });
+        await page.WaitForURLAsync(url => !url.Contains("/checkout/billingaddress", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
         await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
         TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Left billingaddress page, new url={page.Url}");
     }
@@ -407,7 +407,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
                 await existingBtn.ScrollIntoViewIfNeededAsync();
                 await Task.Delay(500); // Allow MarketLocator DOM transplant / layout shift to settle
                 await existingBtn.ClickAsync();
-                await page.WaitForURLAsync(url => !url.Contains("/checkout/shippingaddress", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000 });
+                await page.WaitForURLAsync(url => !url.Contains("/checkout/shippingaddress", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
                 await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
                 TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Selected existing shipping address, new url={page.Url}");
                 return;
@@ -419,7 +419,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
                 {
                     TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Retrying existing shipping address selection via JS click");
                     await existingBtn.EvaluateAsync("el => el.click()");
-                    await page.WaitForURLAsync(url => !url.Contains("/checkout/shippingaddress", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000 });
+                    await page.WaitForURLAsync(url => !url.Contains("/checkout/shippingaddress", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
                     await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
                     TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Selected existing shipping address via JS click, new url={page.Url}");
                     return;
@@ -439,7 +439,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
                                 var destUrl = onclick.Substring(start, end - start);
                                 TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Direct navigation to setLocation URL: {destUrl}");
                                 await page.GotoAsync(destUrl);
-                                await page.WaitForURLAsync(url => !url.Contains("/checkout/shippingaddress", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000 });
+                                await page.WaitForURLAsync(url => !url.Contains("/checkout/shippingaddress", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
                                 await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
                                 return;
                             }
@@ -491,7 +491,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
             TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Clicking shipping Next button");
             await shippingNext.ClickAsync(new() { Force = true });
 
-            await page.WaitForURLAsync(url => !url.Contains("/checkout/shippingaddress", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000 });
+            await page.WaitForURLAsync(url => !url.Contains("/checkout/shippingaddress", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
             await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
             TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Left shippingaddress page, new url={page.Url}");
         }
@@ -522,7 +522,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
         TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Clicking shipping method Next button");
         await shippingMethodNext.ClickAsync(new() { Force = true });
 
-        await page.WaitForURLAsync(url => !url.Contains("/checkout/shippingmethod", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000 });
+        await page.WaitForURLAsync(url => !url.Contains("/checkout/shippingmethod", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000, WaitUntil = WaitUntilState.DOMContentLoaded });
         await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
         TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Left shippingmethod page, new url={page.Url}");
     }
@@ -549,7 +549,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
         TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Clicking payment method Next button");
         await nextBtn.ClickAsync(new() { Force = true });
 
-        await page.WaitForURLAsync(url => !url.Contains("/checkout/paymentmethod", StringComparison.OrdinalIgnoreCase), new() { Timeout = 15000 });
+        await page.WaitForURLAsync(url => !url.Contains("/checkout/paymentmethod", StringComparison.OrdinalIgnoreCase), new() { Timeout = 25000, WaitUntil = WaitUntilState.DOMContentLoaded });
         await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
         TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Left paymentmethod page, new url={page.Url}");
     }
@@ -629,7 +629,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
             }
 
             TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Waiting for transition away from paymentinfo");
-            await page.WaitForURLAsync(url => !url.Contains("/checkout/paymentinfo", StringComparison.OrdinalIgnoreCase), new() { Timeout = 25000 });
+            await page.WaitForURLAsync(url => !url.Contains("/checkout/paymentinfo", StringComparison.OrdinalIgnoreCase), new() { Timeout = 25000, WaitUntil = WaitUntilState.DOMContentLoaded });
             await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
             TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Transitioned to confirm, new url={page.Url}");
             return;
@@ -693,7 +693,7 @@ public abstract class BaseCheckoutFlow : ICheckoutFlow
         }
 
         TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Waiting for transition away from paymentinfo");
-        await page.WaitForURLAsync(url => !url.Contains("/checkout/paymentinfo", StringComparison.OrdinalIgnoreCase), new() { Timeout = 25000 });
+        await page.WaitForURLAsync(url => !url.Contains("/checkout/paymentinfo", StringComparison.OrdinalIgnoreCase), new() { Timeout = 25000, WaitUntil = WaitUntilState.DOMContentLoaded });
         await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
         TestContext.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Transitioned to confirm, new url={page.Url}");
     }

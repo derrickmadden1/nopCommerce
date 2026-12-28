@@ -344,18 +344,11 @@ namespace Nop.Plugin.DiscountRules.MultiBuy.Services
 
             if (subTotalWithoutDiscountExclTax < discountAmountExclTax)
                 discountAmountExclTax = subTotalWithoutDiscountExclTax;
-
-            //calculate discount amount (incl tax)
             discountAmountInclTax = discountAmountExclTax;
-            if (discountAmountExclTax > decimal.Zero && subTotalWithoutDiscountExclTax > decimal.Zero)
-            {
-                //calculate tax for the discount amount
-                discountAmountInclTax = discountAmountExclTax * (subTotalWithoutDiscountInclTax / subTotalWithoutDiscountExclTax);
-            }
 
             //subtotal with discount (excl tax)
             subTotalWithDiscountExclTax = subTotalWithoutDiscountExclTax - discountAmountExclTax;
-            subTotalWithDiscountInclTax = subTotalWithoutDiscountInclTax - discountAmountInclTax;
+            subTotalWithDiscountInclTax = subTotalWithDiscountExclTax;
 
             //add tax for shopping items & checkout attributes
             var tempTaxRates = new Dictionary<decimal, decimal>(taxRates);
@@ -375,9 +368,11 @@ namespace Nop.Plugin.DiscountRules.MultiBuy.Services
                     taxValue = taxRates[taxRate] - discountTax;
                     if (_shoppingCartSettings.RoundPricesDuringCalculation)
                         taxValue = await _priceCalculationService.RoundPriceAsync(taxValue);
+                    taxRates[taxRate] = taxValue;
                 }
 
-                taxRates[taxRate] = taxValue;
+                //subtotal with discount (incl tax)
+                subTotalWithDiscountInclTax += taxValue;
             }
 
             if (subTotalWithDiscountInclTax < decimal.Zero)
