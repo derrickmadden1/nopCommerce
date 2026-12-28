@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -54,6 +56,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
         private readonly Mock<IWorkContext> _workContextMock;
         private readonly SeoSettings _seoSettings;
         private readonly Mock<IUcpPlatformVersionResolver> _platformVersionResolverMock;
+        private readonly Mock<IEncryptionService> _encryptionServiceMock;
         private readonly Mock<ILogger> _loggerMock;
         private readonly UcpSettings _ucpSettings;
         private readonly UcpApiController _controller;
@@ -74,6 +77,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
             _workContextMock = new Mock<IWorkContext>();
             _seoSettings = new SeoSettings { WwwRequirement = WwwRequirement.WithWww };
             _platformVersionResolverMock = new Mock<IUcpPlatformVersionResolver>();
+            _encryptionServiceMock = new Mock<IEncryptionService>();
             _loggerMock = new Mock<ILogger>();
             _ucpSettings = new UcpSettings
             {
@@ -119,6 +123,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
                 _workContextMock.Object,
                 _seoSettings,
                 _platformVersionResolverMock.Object,
+                _encryptionServiceMock.Object,
                 _loggerMock.Object,
                 _ucpSettings);
 
@@ -841,6 +846,147 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
             var error = Assert.IsType<UcpErrorResponse>(result.Value);
             Assert.Equal("error", error.Ucp.Status);
             Assert.Equal("not_found", error.Messages.Single().Code);
+        }
+
+        [Fact]
+        public async Task CreateCart_Returns401UcpError_WhenRequireApiKeyEnabledAndHeaderMissingOrInvalid()
+        {
+            _ucpSettings.RequireApiKey = true;
+            _ucpSettings.EncryptedApiKey = "ENC_SECRET";
+            _encryptionServiceMock.Setup(x => x.DecryptText("ENC_SECRET", string.Empty)).Returns("ucp_live_valid_secret");
+
+            var request = new UcpCartRequest
+            {
+                LineItems = new List<UcpCartLineItemInput> { new() { Item = new UcpCartItemInput { Id = "SKU-1" }, Quantity = 1 } }
+            };
+
+            // Missing header -> 401
+            var missingResult = await _controller.CreateCart(request) as ObjectResult;
+            Assert.NotNull(missingResult);
+            Assert.Equal(StatusCodes.Status401Unauthorized, missingResult!.StatusCode);
+            Assert.Equal("unauthorized", Assert.IsType<UcpErrorResponse>(missingResult.Value).Messages.Single().Code);
+            Assert.Equal("ApiKey realm=\"ucp\"", _controller.Response.Headers["WWW-Authenticate"]);
+
+            // Wrong key -> 401
+            _controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+            _controller.HttpContext.Request.Headers["X-API-Key"] = "ucp_live_wrong_secret";
+            var wrongResult = await _controller.CreateCart(request) as ObjectResult;
+            Assert.NotNull(wrongResult);
+            Assert.Equal(StatusCodes.Status401Unauthorized, wrongResult!.StatusCode);
+            Assert.Equal("unauthorized", Assert.IsType<UcpErrorResponse>(wrongResult.Value).Messages.Single().Code);
+        }
+
+        [Fact]
+        public async Task CreateCart_Succeeds_WhenRequireApiKeyEnabledAndValidHeaderProvided()
+        {
+            _ucpSettings.RequireApiKey = true;
+            _ucpSettings.EncryptedApiKey = "ENC_SECRET";
+            _encryptionServiceMock.Setup(x => x.DecryptText("ENC_SECRET", string.Empty)).Returns("ucp_live_valid_secret");
+            _controller.HttpContext.Request.Headers["X-API-Key"] = "ucp_live_valid_secret";
+
+            var cartGuid = Guid.NewGuid();
+            var cartCustomer = new Customer { Id = 46, CustomerGuid = cartGuid };
+            var product = new Product { Id = 101, Sku = "SKU-1", Name = "Soap", Price = 5.00m, Published = true, ManageInventoryMethodId = (int)ManageInventoryMethod.DontManageStock };
+
+            _productServiceMock.Setup(x => x.GetProductBySkuAsync("SKU-1")).ReturnsAsync(product);
+            _productServiceMock.Setup(x => x.GetProductByIdAsync(101)).ReturnsAsync(product);
+            _customerServiceMock.Setup(x => x.InsertGuestCustomerAsync()).ReturnsAsync(cartCustomer);
+            _shoppingCartServiceMock
+                .Setup(x => x.AddToCartAsync(cartCustomer, product, ShoppingCartType.ShoppingCart, 1, null, 0m, null, null, 1, true, null))
+                .ReturnsAsync(new List<string>());
+            _shoppingCartServiceMock
+                .Setup(x => x.GetShoppingCartAsync(cartCustomer, ShoppingCartType.ShoppingCart, 1, null, null, null))
+                .ReturnsAsync(new List<ShoppingCartItem> { new() { Id = 1, ProductId = 101, Quantity = 1 } });
+
+            var request = new UcpCartRequest
+            {
+                LineItems = new List<UcpCartLineItemInput> { new() { Item = new UcpCartItemInput { Id = "SKU-1" }, Quantity = 1 } }
+            };
+
+            var result = await _controller.CreateCart(request) as ObjectResult;
+
+            Assert.NotNull(result);
+            Assert.Equal(StatusCodes.Status201Created, result!.StatusCode);
+        }
+
+        [Fact]
+        public async Task DiscoveryAndContinueCart_RemainPublic_WhenRequireApiKeyEnabled()
+        {
+            _ucpSettings.RequireApiKey = true;
+            _ucpSettings.EncryptedApiKey = "ENC_SECRET";
+
+            var rootResult = await _controller.GetManifest() as ContentResult;
+            Assert.NotNull(rootResult);
+
+            var leafResult = await _controller.GetVersionedManifest("2026-04-08") as ContentResult;
+            Assert.NotNull(leafResult);
+
+            var continueResult = await _controller.ContinueCart("cart_invalid") as RedirectResult;
+            Assert.NotNull(continueResult);
+            Assert.Equal("https://www.rosecottagecroft.co.uk/cart", continueResult!.Url);
+        }
+
+        [Fact]
+        public async Task AdminGenerateApiKey_EncryptsAndStoresGeneratedToken()
+        {
+            var settingServiceMock = new Mock<ISettingService>();
+            var notificationServiceMock = new Mock<INotificationService>();
+            var encryptionServiceMock = new Mock<IEncryptionService>();
+            string? capturedPlain = null;
+            encryptionServiceMock
+                .Setup(x => x.EncryptText(It.IsAny<string>(), string.Empty))
+                .Callback<string, string>((plain, _) => capturedPlain = plain)
+                .Returns<string, string>((plain, _) => $"ENC::{plain}");
+
+            var settings = new UcpSettings();
+            var adminController = new UcpAdminController(
+                settingServiceMock.Object,
+                notificationServiceMock.Object,
+                encryptionServiceMock.Object,
+                settings);
+
+            var result = await adminController.GenerateApiKey() as RedirectToActionResult;
+
+            Assert.NotNull(result);
+            Assert.Equal(nameof(UcpAdminController.Configure), result!.ActionName);
+            Assert.NotNull(capturedPlain);
+            Assert.StartsWith("ucp_live_", capturedPlain);
+            Assert.Equal($"ENC::{capturedPlain}", settings.EncryptedApiKey);
+            settingServiceMock.Verify(x => x.SaveSettingAsync(settings, 0), Times.Once);
+        }
+
+        [Fact]
+        public void RateLimiterPolicy_ResolvesCfConnectingIpAndSplitsReadWriteBuckets()
+        {
+            var policy = new UcpAgentRateLimiterPolicy();
+            var services = new ServiceCollection()
+                .AddSingleton(new UcpSettings { PermitLimit = 50, WindowInSeconds = 60, QueueLimit = 0 })
+                .BuildServiceProvider();
+
+            var getContext = new DefaultHttpContext { RequestServices = services };
+            getContext.Request.Method = HttpMethods.Get;
+            getContext.Connection.RemoteIpAddress = IPAddress.Parse("172.70.1.1");
+            getContext.Request.Headers["CF-Connecting-IP"] = "203.0.113.42";
+
+            var postContext = new DefaultHttpContext { RequestServices = services };
+            postContext.Request.Method = HttpMethods.Post;
+            postContext.Connection.RemoteIpAddress = IPAddress.Parse("172.70.1.1");
+            postContext.Request.Headers["CF-Connecting-IP"] = "203.0.113.42";
+
+            Assert.Equal("203.0.113.42", UcpAgentRateLimiterPolicy.ResolveClientIp(getContext));
+            Assert.Equal("read:203.0.113.42", policy.GetPartition(getContext).PartitionKey);
+            Assert.Equal("write:203.0.113.42", policy.GetPartition(postContext).PartitionKey);
+
+            // Invalid CF-Connecting-IP falls back to RemoteIpAddress
+            var spoofContext = new DefaultHttpContext { RequestServices = services };
+            spoofContext.Connection.RemoteIpAddress = IPAddress.Parse("198.51.100.7");
+            spoofContext.Request.Headers["CF-Connecting-IP"] = "not-an-ip";
+            Assert.Equal("198.51.100.7", UcpAgentRateLimiterPolicy.ResolveClientIp(spoofContext));
+
+            // Shopper browser handoff should bypass agent rate limiting
+            var continueMethod = typeof(UcpApiController).GetMethod(nameof(UcpApiController.ContinueCart));
+            Assert.NotNull(continueMethod);
+            Assert.Single(continueMethod!.GetCustomAttributes(typeof(DisableRateLimitingAttribute), true));
         }
 
         [Fact]

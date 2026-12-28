@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.RateLimiting;
@@ -54,15 +55,33 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Infrastructure
         public RateLimitPartition<string> GetPartition(HttpContext httpContext)
         {
             var ucpSettings = httpContext.RequestServices.GetRequiredService<UcpSettings>();
-            var partitionKey = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var clientIp = ResolveClientIp(httpContext);
+            var isReadOnly = HttpMethods.IsGet(httpContext.Request.Method) || HttpMethods.IsHead(httpContext.Request.Method);
+            var bucketKind = isReadOnly ? "read" : "write";
+            var partitionKey = $"{bucketKind}:{clientIp}";
+
+            var basePermitLimit = ucpSettings.PermitLimit > 0 ? ucpSettings.PermitLimit : 100;
+            var permitLimit = isReadOnly ? Math.Max(basePermitLimit * 3, 300) : basePermitLimit;
 
             return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
             {
-                PermitLimit = ucpSettings.PermitLimit > 0 ? ucpSettings.PermitLimit : 100,
+                PermitLimit = permitLimit,
                 Window = TimeSpan.FromSeconds(ucpSettings.WindowInSeconds > 0 ? ucpSettings.WindowInSeconds : 60),
                 QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
                 QueueLimit = ucpSettings.QueueLimit >= 0 ? ucpSettings.QueueLimit : 0
             });
+        }
+
+        public static string ResolveClientIp(HttpContext httpContext)
+        {
+            if (httpContext.Request.Headers.TryGetValue("CF-Connecting-IP", out var cfIpRaw))
+            {
+                var cfIp = cfIpRaw.ToString().Trim();
+                if (IPAddress.TryParse(cfIp, out var parsedCfIp))
+                    return parsedCfIp.ToString();
+            }
+
+            return httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         }
     }
 }

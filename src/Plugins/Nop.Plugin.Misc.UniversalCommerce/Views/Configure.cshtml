@@ -51,6 +51,48 @@
         </div>
 
         <div class="card card-default">
+            <div class="card-header">Cart API Authentication (Optional X-API-Key)</div>
+            <div class="card-body">
+                @if (!string.IsNullOrWhiteSpace(Model.NewlyGeneratedApiKey))
+                {
+                    <div class="alert alert-warning" role="alert">
+                        <strong>Copy your new UCP Cart API key now (shown once):</strong>
+                        <div class="mt-1"><code>@Model.NewlyGeneratedApiKey</code></div>
+                    </div>
+                }
+                <div class="form-group row">
+                    <div class="col-md-3"><nop-label asp-for="RequireApiKey" /></div>
+                    <div class="col-md-9">
+                        <nop-editor asp-for="RequireApiKey" />
+                        <small class="form-text text-muted">When enabled, callers must send <code>X-API-Key</code> on <code>/api/ucp/*/carts</code> endpoints. <code>/.well-known/ucp*</code> and <code>/ucp/cart/{id}</code> always remain public.</small>
+                    </div>
+                </div>
+                <div class="form-group row">
+                    <div class="col-md-3"><nop-label asp-for="ApiKey" /></div>
+                    <div class="col-md-9">
+                        <div class="mb-2 d-flex align-items-center" style="gap: 10px;">
+                            <button type="submit"
+                                    formaction="@Url.Action("GenerateApiKey", "UcpAdmin")"
+                                    class="btn btn-outline-secondary btn-sm"
+                                    onclick="return @(Model.HasApiKey ? "confirm('Replace the existing UCP Cart API key with a newly generated key?')" : "true");">
+                                <i class="fas fa-shield-alt"></i> Generate API Key
+                            </button>
+                            @if (Model.HasApiKey)
+                            {
+                                <span class="badge badge-success">API key stored (encrypted)</span>
+                            }
+                            else
+                            {
+                                <span class="badge badge-secondary">No API key configured</span>
+                            }
+                        </div>
+                        <input asp-for="ApiKey" type="password" class="form-control" autocomplete="new-password" placeholder="@(Model.HasApiKey ? "Leave blank to keep existing API key, or enter a new key to replace it" : "Enter a pre-shared API key or click Generate API Key")" />
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card card-default">
             <div class="card-header">Agent Rate Limiting Thresholds</div>
             <div class="card-body">
                 <div class="form-group row">

@@ -27,6 +27,7 @@ using Nop.Services.Customers;
 using Nop.Services.Directory;
 using Nop.Services.Logging;
 using Nop.Services.Orders;
+using Nop.Services.Security;
 using Nop.Services.Tax;
 using Nop.Web.Framework.Controllers;
 
@@ -60,6 +61,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
         private readonly IWorkContext _workContext;
         private readonly SeoSettings _seoSettings;
         private readonly IUcpPlatformVersionResolver _platformVersionResolver;
+        private readonly IEncryptionService _encryptionService;
         private readonly ILogger _logger;
         private readonly UcpSettings _ucpSettings;
 
@@ -78,6 +80,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             IWorkContext workContext,
             SeoSettings seoSettings,
             IUcpPlatformVersionResolver platformVersionResolver,
+            IEncryptionService encryptionService,
             ILogger logger,
             UcpSettings ucpSettings)
         {
@@ -95,6 +98,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             _workContext = workContext;
             _seoSettings = seoSettings;
             _platformVersionResolver = platformVersionResolver;
+            _encryptionService = encryptionService;
             _logger = logger;
             _ucpSettings = ucpSettings;
         }
@@ -281,6 +285,10 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             if (versionError != null)
                 return versionError;
 
+            var authError = ValidateApiKeyIfRequired(version, origin);
+            if (authError != null)
+                return authError;
+
             var validationError = ValidateCartRequest(request, version, origin);
             if (validationError != null)
                 return validationError;
@@ -352,6 +360,10 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             if (versionError != null)
                 return versionError;
 
+            var authError = ValidateApiKeyIfRequired(version, origin);
+            if (authError != null)
+                return authError;
+
             var store = await _storeContext.GetCurrentStoreAsync();
             var storeId = store?.Id ?? 0;
 
@@ -385,6 +397,10 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             var (version, _, versionError) = await NegotiateProtocolVersionAsync(origin);
             if (versionError != null)
                 return versionError;
+
+            var authError = ValidateApiKeyIfRequired(version, origin);
+            if (authError != null)
+                return authError;
 
             var validationError = ValidateCartRequest(request, version, origin);
             if (validationError != null)
@@ -455,6 +471,10 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             if (versionError != null)
                 return versionError;
 
+            var authError = ValidateApiKeyIfRequired(version, origin);
+            if (authError != null)
+                return authError;
+
             var store = await _storeContext.GetCurrentStoreAsync();
             var storeId = store?.Id ?? 0;
 
@@ -497,6 +517,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
         #region Storefront Cart Handoff (continue_url)
 
         [HttpGet]
+        [DisableRateLimiting]
         public async Task<IActionResult> ContinueCart(string id)
         {
             var origin = await GetCanonicalOriginAsync();
@@ -584,6 +605,47 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
         #endregion
 
         #region Helpers
+
+        private IActionResult? ValidateApiKeyIfRequired(string version, string origin)
+        {
+            if (!_ucpSettings.RequireApiKey)
+                return null;
+
+            var expectedKey = string.IsNullOrWhiteSpace(_ucpSettings.EncryptedApiKey)
+                ? string.Empty
+                : _encryptionService.DecryptText(_ucpSettings.EncryptedApiKey)?.Trim() ?? string.Empty;
+
+            var providedKey = Request != null && Request.Headers.TryGetValue("X-API-Key", out var headerVal)
+                ? headerVal.ToString().Trim()
+                : string.Empty;
+
+            var isValid = !string.IsNullOrEmpty(expectedKey) &&
+                          !string.IsNullOrEmpty(providedKey) &&
+                          ConstantTimeEquals(providedKey, expectedKey);
+
+            if (isValid)
+                return null;
+
+            if (Response != null)
+            {
+                Response.Headers["WWW-Authenticate"] = "ApiKey realm=\"ucp\"";
+            }
+
+            return BuildUcpErrorResult(
+                StatusCodes.Status401Unauthorized,
+                version,
+                code: "unauthorized",
+                content: "A valid 'X-API-Key' header is required.",
+                severity: "unrecoverable",
+                continueUrl: $"{origin}/");
+        }
+
+        private static bool ConstantTimeEquals(string a, string b)
+        {
+            var bytesA = Encoding.UTF8.GetBytes(a);
+            var bytesB = Encoding.UTF8.GetBytes(b);
+            return CryptographicOperations.FixedTimeEquals(bytesA, bytesB);
+        }
 
         private IActionResult? ValidateCartRequest(UcpCartRequest? request, string version, string origin)
         {

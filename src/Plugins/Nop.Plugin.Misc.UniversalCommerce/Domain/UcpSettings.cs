@@ -22,6 +22,15 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Domain
         public string EncryptedSigningPrivateKeyPem { get; set; } = string.Empty;
         public string ActiveSigningKeyId { get; set; } = string.Empty;
         public DateTime? ManifestLastModifiedUtc { get; set; }
+        /// <summary>
+        /// When true, /api/ucp/*/carts requests must supply a matching X-API-Key header.
+        /// /.well-known/ucp* and /ucp/cart/{id} always remain publicly accessible.
+        /// </summary>
+        public bool RequireApiKey { get; set; } = false;
+        /// <summary>
+        /// Pre-shared X-API-Key encrypted via nopCommerce IEncryptionService.
+        /// </summary>
+        public string EncryptedApiKey { get; set; } = string.Empty;
         public int PermitLimit { get; set; } = 100;
         public int WindowInSeconds { get; set; } = 60;
         public int QueueLimit { get; set; } = 10;
