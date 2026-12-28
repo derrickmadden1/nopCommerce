@@ -82,6 +82,16 @@ public partial interface IOrderTotalCalculationService
     Task<bool> IsFreeShippingAsync(IList<ShoppingCartItem> cart, decimal? subTotal, ShippingOption shippingOption);
 
     /// <summary>
+    /// Gets the default shipping option for a cart when no shipping option has been explicitly selected
+    /// </summary>
+    /// <param name="cart">Cart</param>
+    /// <returns>
+    /// A task that represents the asynchronous operation
+    /// The task result contains the default shipping option, or null if none can be determined
+    /// </returns>
+    Task<ShippingOption> GetDefaultShippingOptionAsync(IList<ShoppingCartItem> cart);
+
+    /// <summary>
     /// Gets shopping cart shipping total
     /// </summary>
     /// <param name="cart">Cart</param>

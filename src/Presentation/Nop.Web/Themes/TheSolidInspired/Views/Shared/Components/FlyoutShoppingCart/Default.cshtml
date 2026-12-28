@@ -31,8 +31,26 @@
                                     @Html.Raw(item.AttributeInfo)
                                 </div>
                             }
-                            <div class="price">@T("ShoppingCart.Mini.UnitPrice"): <span>@item.UnitPrice</span></div>
-                            <div class="quantity">@T("ShoppingCart.Mini.Quantity"): <span>@item.Quantity</span></div>
+                            <div class="price-row">
+                                <div class="price">
+                                    @if (!string.IsNullOrEmpty(item.OriginalUnitPrice))
+                                    {
+                                        <span class="old-price">@item.OriginalUnitPrice</span>
+                                    }
+                                    <span class="unit-price">@item.UnitPrice</span>
+                                    <span class="qty-multiplier">&times; @item.Quantity</span>
+                                </div>
+                                @if (!string.IsNullOrEmpty(item.SubTotal) && item.Quantity > 1)
+                                {
+                                    <div class="item-subtotal">@item.SubTotal</div>
+                                }
+                            </div>
+                            @if (!string.IsNullOrEmpty(item.Discount))
+                            {
+                                <div class="item-discount">
+                                    @T("ShoppingCart.ItemYouSave", item.Discount)
+                                </div>
+                            }
                         </div>
                     </div>
                 }
@@ -47,9 +65,57 @@
             </div>
             
             <div class="mini-cart-footer">
+                @if (!string.IsNullOrEmpty(Model.FreeShippingMessage))
+                {
+                    <div class="mini-cart-free-shipping @(Model.FreeShippingQualified ? "is-qualified" : "is-progress")">
+                        @Model.FreeShippingMessage
+                    </div>
+                }
+                <div class="mini-cart-summary">
+                    <div class="summary-row subtotal-row">
+                        <span class="label">@T("ShoppingCart.Totals.SubTotal"):</span>
+                        <span class="value">@Model.SubTotal</span>
+                    </div>
+                    @if (!string.IsNullOrEmpty(Model.Discount))
+                    {
+                        <div class="summary-row discount-row">
+                            <span class="label">@T("ShoppingCart.Totals.OrderTotalDiscount"):</span>
+                            <span class="value discount-value">@Model.Discount</span>
+                        </div>
+                    }
+                    @if (!Model.HideShippingTotal)
+                    {
+                        <div class="summary-row shipping-row">
+                            <span class="label">
+                                @T("ShoppingCart.Totals.Shipping"):
+                                @if (Model.RequiresShipping && !string.IsNullOrEmpty(Model.SelectedShippingMethod))
+                                {
+                                    <span class="shipping-method-name">(@Model.SelectedShippingMethod)</span>
+                                }
+                            </span>
+                            <span class="value shipping-value @(Model.IsFreeShipping ? "is-free" : null)">
+                                @if (Model.RequiresShipping)
+                                {
+                                    if (!string.IsNullOrEmpty(Model.Shipping))
+                                    {
+                                        @Model.Shipping
+                                    }
+                                    else
+                                    {
+                                        @T("ShoppingCart.Totals.CalculatedDuringCheckout")
+                                    }
+                                }
+                                else
+                                {
+                                    @T("ShoppingCart.Totals.Shipping.NotRequired")
+                                }
+                            </span>
+                        </div>
+                    }
+                </div>
                 <div class="totals">
-                    <span class="label">@T("ShoppingCart.Totals.SubTotal"):</span> 
-                    <span class="subtotal">@Model.SubTotal</span>
+                    <span class="label">@T("ShoppingCart.Totals.OrderTotal"):</span>
+                    <span class="subtotal">@(!string.IsNullOrEmpty(Model.OrderTotal) ? Model.OrderTotal : Model.SubTotal)</span>
                 </div>
                 
                 <div class="buttons">

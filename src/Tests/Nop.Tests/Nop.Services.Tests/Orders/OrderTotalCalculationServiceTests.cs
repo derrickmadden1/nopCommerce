@@ -828,4 +828,91 @@ public class OrderTotalCalculationServiceTests : ServiceTest
             await shippingMethodsService.DeleteShippingMethodAsync(tracked24);
         }
     }
+
+    [Test]
+    public async Task ShouldDefaultShippingOptionWhenNoneSelectedAndRespectFreeShippingAndCheckoutOverrides()
+    {
+        System.ComponentModel.TypeDescriptor.AddAttributes(typeof(ShippingOption),
+            new System.ComponentModel.TypeConverterAttribute(typeof(ShippingOptionTypeConverter)));
+
+        var shippingMethodsService = GetService<IShippingMethodsService>();
+        var option1Method = new ShippingMethod { Name = "Shipping option 1", DisplayOrder = 1 };
+        await shippingMethodsService.InsertShippingMethodAsync(option1Method);
+
+        var shippingSettings = GetService<ShippingSettings>();
+        var origEnabled = shippingSettings.FreeShippingOverXEnabled;
+        var origValue = shippingSettings.FreeShippingOverXValue;
+        var origMethods = shippingSettings.FreeShippingOverXShippingMethodIds?.ToList() ?? new List<int>();
+
+        var product = await _productService.GetProductBySkuAsync("FR_451_RB");
+        var origFreeShipping = product.IsFreeShipping;
+        product.IsFreeShipping = false;
+        await _productService.UpdateProductAsync(product);
+
+        var store = (await _storeService.GetAllStoresAsync()).First();
+
+        try
+        {
+            // Ensure no shipping option is explicitly selected
+            await _genericAttributeService.SaveAttributeAsync<ShippingOption>(_customer,
+                NopCustomerDefaults.SelectedShippingOptionAttribute, null, store.Id);
+
+            shippingSettings.FreeShippingOverXEnabled = true;
+            shippingSettings.FreeShippingOverXValue = 10000M; // above cart subtotal
+            shippingSettings.FreeShippingOverXShippingMethodIds = new List<int> { option1Method.Id };
+            await _settingService.SaveSettingAsync(shippingSettings);
+
+            var cart = await GetShoppingCartAsync();
+            var calcService = GetService<IOrderTotalCalculationService>();
+
+            // Below threshold with no explicit selection -> defaults to "Shipping option 1" ($10)
+            var defaultOption = await calcService.GetDefaultShippingOptionAsync(cart);
+            defaultOption.Should().NotBeNull();
+            defaultOption.Name.Should().Be("Shipping option 1");
+
+            var (shippingBelow, _, _) = await calcService.GetShoppingCartShippingTotalAsync(cart, false);
+            shippingBelow.Should().Be(10M);
+
+            // Above threshold with no explicit selection -> default option qualifies for free shipping ($0)
+            shippingSettings.FreeShippingOverXValue = 1M;
+            await _settingService.SaveSettingAsync(shippingSettings);
+            var calcServiceOver = GetService<IOrderTotalCalculationService>();
+
+            var (shippingOver, _, _) = await calcServiceOver.GetShoppingCartShippingTotalAsync(cart, false);
+            shippingOver.Should().Be(0M);
+
+            // Explicit selection of an ineligible shipping option in checkout overrides default free shipping
+            await _genericAttributeService.SaveAttributeAsync(_customer,
+                NopCustomerDefaults.SelectedShippingOptionAttribute,
+                new ShippingOption { Name = "Shipping option 2", Rate = 10M },
+                store.Id);
+
+            var (shippingIneligible, _, _) = await calcServiceOver.GetShoppingCartShippingTotalAsync(cart, false);
+            shippingIneligible.Should().Be(10M);
+
+            // Explicit selection of pickup in store overrides default shipping
+            await _genericAttributeService.SaveAttributeAsync(_customer,
+                NopCustomerDefaults.SelectedShippingOptionAttribute,
+                new ShippingOption { Name = "Pick up in store", Rate = 0M, IsPickupInStore = true },
+                store.Id);
+
+            var (shippingPickup, _, _) = await calcServiceOver.GetShoppingCartShippingTotalAsync(cart, false);
+            shippingPickup.Should().Be(0M);
+        }
+        finally
+        {
+            await _genericAttributeService.SaveAttributeAsync<ShippingOption>(_customer,
+                NopCustomerDefaults.SelectedShippingOptionAttribute, null, store.Id);
+
+            shippingSettings.FreeShippingOverXEnabled = origEnabled;
+            shippingSettings.FreeShippingOverXValue = origValue;
+            shippingSettings.FreeShippingOverXShippingMethodIds = origMethods;
+            await _settingService.SaveSettingAsync(shippingSettings);
+
+            product.IsFreeShipping = origFreeShipping;
+            await _productService.UpdateProductAsync(product);
+
+            await shippingMethodsService.DeleteShippingMethodAsync(option1Method);
+        }
+    }
 }

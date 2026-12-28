@@ -15,6 +15,17 @@ public partial record MiniShoppingCartModel : BaseNopModel
     public int TotalDistinctProducts { get; set; }
     public string SubTotal { get; set; }
     public decimal SubTotalValue { get; set; }
+    public string Discount { get; set; }
+    public decimal DiscountValue { get; set; }
+    public bool RequiresShipping { get; set; }
+    public bool HideShippingTotal { get; set; }
+    public string Shipping { get; set; }
+    public bool IsFreeShipping { get; set; }
+    public string SelectedShippingMethod { get; set; }
+    public string OrderTotal { get; set; }
+    public decimal OrderTotalValue { get; set; }
+    public string FreeShippingMessage { get; set; }
+    public bool FreeShippingQualified { get; set; }
     public bool DisplayShoppingCartButton { get; set; }
     public bool DisplayCheckoutButton { get; set; }
     public bool CurrentCustomerIsGuest { get; set; }
@@ -40,6 +51,14 @@ public partial record MiniShoppingCartModel : BaseNopModel
 
         public string UnitPrice { get; set; }
         public decimal UnitPriceValue { get; set; }
+
+        public string OriginalUnitPrice { get; set; }
+
+        public string SubTotal { get; set; }
+        public decimal SubTotalValue { get; set; }
+
+        public string Discount { get; set; }
+        public decimal DiscountValue { get; set; }
 
         public string AttributeInfo { get; set; }
 

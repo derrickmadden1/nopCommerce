@@ -39,13 +39,52 @@
                                     @Html.Raw(item.AttributeInfo)
                                 </div>
                             }
-                            <div class="price">@T("ShoppingCart.Mini.UnitPrice"): <span>@item.UnitPrice</span></div>
+                            <div class="price">
+                                @T("ShoppingCart.Mini.UnitPrice"):
+                                @if (!string.IsNullOrEmpty(item.OriginalUnitPrice))
+                                {
+                                    <span class="old-price" style="text-decoration: line-through; opacity: 0.7; margin-right: 4px;">@item.OriginalUnitPrice</span>
+                                }
+                                <span>@item.UnitPrice</span>
+                            </div>
                             <div class="quantity">@T("ShoppingCart.Mini.Quantity"): <span>@item.Quantity</span></div>
+                            @if (!string.IsNullOrEmpty(item.Discount))
+                            {
+                                <div class="discount">@T("ShoppingCart.ItemYouSave", item.Discount)</div>
+                            }
                         </div>
                     </div>
                 }
             </div>
+            @if (!string.IsNullOrEmpty(Model.FreeShippingMessage))
+            {
+                <div class="free-shipping-note">@Model.FreeShippingMessage</div>
+            }
             <div class="totals">@T("ShoppingCart.Totals.SubTotal"): <strong>@Model.SubTotal</strong></div>
+            @if (!string.IsNullOrEmpty(Model.Discount))
+            {
+                <div class="totals discount">@T("ShoppingCart.Totals.OrderTotalDiscount"): <strong>@Model.Discount</strong></div>
+            }
+            @if (!Model.HideShippingTotal)
+            {
+                <div class="totals shipping">
+                    @T("ShoppingCart.Totals.Shipping")@if (Model.RequiresShipping && !string.IsNullOrEmpty(Model.SelectedShippingMethod)) { <text> (@Model.SelectedShippingMethod)</text> }:
+                    <strong>
+                        @if (Model.RequiresShipping)
+                        {
+                            @(!string.IsNullOrEmpty(Model.Shipping) ? Model.Shipping : T("ShoppingCart.Totals.CalculatedDuringCheckout").Text)
+                        }
+                        else
+                        {
+                            @T("ShoppingCart.Totals.Shipping.NotRequired")
+                        }
+                    </strong>
+                </div>
+            }
+            @if (!string.IsNullOrEmpty(Model.OrderTotal))
+            {
+                <div class="totals order-total">@T("ShoppingCart.Totals.OrderTotal"): <strong>@Model.OrderTotal</strong></div>
+            }
             <div class="buttons">
                 @if (Model.DisplayShoppingCartButton)
                 {

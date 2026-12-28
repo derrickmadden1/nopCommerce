@@ -1150,14 +1150,125 @@ public partial class ShoppingCartModelFactory : IShoppingCartModelFactory
 
                 //subtotal
                 var subTotalIncludingTax = await _workContext.GetTaxDisplayTypeAsync() == TaxDisplayType.IncludingTax && !_taxSettings.ForceTaxExclusionFromOrderSubtotal;
-                var (_, _, subTotalWithoutDiscountBase, _, _) = await _orderTotalCalculationService.GetShoppingCartSubTotalAsync(cart, subTotalIncludingTax);
+                var (orderSubTotalDiscountAmountBase, _, subTotalWithoutDiscountBase, subTotalWithDiscountBase, _) = await _orderTotalCalculationService.GetShoppingCartSubTotalAsync(cart, subTotalIncludingTax);
                 var subtotalBase = subTotalWithoutDiscountBase;
                 var currentCurrency = await _workContext.GetWorkingCurrencyAsync();
+                var currentLanguage = await _workContext.GetWorkingLanguageAsync();
                 var subtotal = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(subtotalBase, currentCurrency);
-                model.SubTotal = await _priceFormatter.FormatPriceAsync(subtotal, false, currentCurrency, (await _workContext.GetWorkingLanguageAsync()).Id, subTotalIncludingTax);
+                model.SubTotal = await _priceFormatter.FormatPriceAsync(subtotal, false, currentCurrency, currentLanguage.Id, subTotalIncludingTax);
                 model.SubTotalValue = subtotal;
 
                 var requiresShipping = await _shoppingCartService.ShoppingCartRequiresShippingAsync(cart);
+                model.RequiresShipping = requiresShipping;
+                ShippingOption selectedShippingOption = null;
+                var isPickupInStore = false;
+                if (requiresShipping)
+                {
+                    var shoppingCartShippingBase = await _orderTotalCalculationService.GetShoppingCartShippingTotalAsync(cart);
+                    if (shoppingCartShippingBase.HasValue)
+                    {
+                        var shoppingCartShipping = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(shoppingCartShippingBase.Value, currentCurrency);
+                        model.IsFreeShipping = shoppingCartShipping <= decimal.Zero;
+                        model.Shipping = model.IsFreeShipping
+                            ? await _localizationService.GetResourceAsync("ShoppingCart.Totals.Shipping.Free", currentLanguage.Id, logIfNotFound: false, defaultValue: "Free")
+                            : await _priceFormatter.FormatShippingPriceAsync(shoppingCartShipping, true);
+
+                        selectedShippingOption = await _genericAttributeService.GetAttributeAsync<ShippingOption>(customer,
+                            NopCustomerDefaults.SelectedShippingOptionAttribute, store.Id);
+                        var pickupPoint = await _genericAttributeService.GetAttributeAsync<PickupPoint>(customer,
+                            NopCustomerDefaults.SelectedPickupPointAttribute, store.Id);
+
+                        if (selectedShippingOption == null && pickupPoint == null)
+                            selectedShippingOption = await _orderTotalCalculationService.GetDefaultShippingOptionAsync(cart);
+
+                        if (selectedShippingOption != null)
+                        {
+                            model.SelectedShippingMethod = selectedShippingOption.Name;
+                            isPickupInStore = selectedShippingOption.IsPickupInStore;
+                        }
+
+                        if (!isPickupInStore && pickupPoint != null)
+                            isPickupInStore = true;
+                    }
+                }
+                else
+                {
+                    model.HideShippingTotal = _shippingSettings.HideShippingTotal;
+                }
+
+                //total and cumulative discounts (subtotal + order-total discounts, including MultiBuy)
+                var (shoppingCartTotalBase, orderTotalDiscountAmountBase, _, _, _, _) = await _orderTotalCalculationService.GetShoppingCartTotalAsync(cart);
+                if (shoppingCartTotalBase.HasValue)
+                {
+                    var shoppingCartTotal = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(shoppingCartTotalBase.Value, currentCurrency);
+                    model.OrderTotal = await _priceFormatter.FormatPriceAsync(shoppingCartTotal, true, false);
+                    model.OrderTotalValue = shoppingCartTotal;
+                }
+
+                var cumulativeDiscountAmountBase = orderSubTotalDiscountAmountBase + orderTotalDiscountAmountBase;
+                if (cumulativeDiscountAmountBase > decimal.Zero)
+                {
+                    var cumulativeDiscountAmount = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(cumulativeDiscountAmountBase, currentCurrency);
+                    model.Discount = await _priceFormatter.FormatPriceAsync(-cumulativeDiscountAmount, true, false);
+                    model.DiscountValue = cumulativeDiscountAmount;
+                }
+
+                //free shipping over X banner/nudge
+                if (requiresShipping && _shippingSettings.FreeShippingOverXEnabled && _shippingSettings.FreeShippingOverXValue > decimal.Zero && !isPickupInStore)
+                {
+                    var eligibleMethodNames = new List<string>();
+                    var isSelectedEligible = true;
+                    if (_shippingSettings.FreeShippingOverXShippingMethodIds?.Any() == true)
+                    {
+                        var eligibleMethods = (await _shippingMethodsService.GetAllShippingMethodsAsync())
+                            .Where(sm => _shippingSettings.FreeShippingOverXShippingMethodIds.Contains(sm.Id))
+                            .ToList();
+
+                        foreach (var eligibleMethod in eligibleMethods)
+                            eligibleMethodNames.Add(await _localizationService.GetLocalizedAsync(eligibleMethod, x => x.Name));
+
+                        if (selectedShippingOption != null)
+                        {
+                            if (selectedShippingOption.ShippingMethodId.HasValue)
+                                isSelectedEligible = _shippingSettings.FreeShippingOverXShippingMethodIds.Contains(selectedShippingOption.ShippingMethodId.Value);
+                            else
+                                isSelectedEligible = eligibleMethods.Any(sm =>
+                                    string.Equals(sm.Name, selectedShippingOption.Name, StringComparison.InvariantCultureIgnoreCase)) ||
+                                    eligibleMethodNames.Any(name =>
+                                        string.Equals(name, selectedShippingOption.Name, StringComparison.InvariantCultureIgnoreCase));
+                        }
+                    }
+
+                    if (isSelectedEligible)
+                    {
+                        var threshold = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(_shippingSettings.FreeShippingOverXValue, currentCurrency);
+                        var qualifyingSubtotal = Math.Round(threshold * 100m) % 100 == 99
+                            ? Math.Round((threshold + 0.01m) * 100m) / 100m
+                            : threshold;
+
+                        var effectiveSubTotalBase = _shippingSettings.FreeShippingOverXIncludingTax == subTotalIncludingTax
+                            ? subTotalWithDiscountBase
+                            : (await _orderTotalCalculationService.GetShoppingCartSubTotalAsync(cart, _shippingSettings.FreeShippingOverXIncludingTax)).subTotalWithDiscount;
+
+                        var effectiveSubTotal = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(effectiveSubTotalBase, currentCurrency);
+                        var remaining = Math.Round((qualifyingSubtotal - effectiveSubTotal) * 100m) / 100m;
+                        var deliveryLabel = eligibleMethodNames.Any()
+                            ? $"{string.Join(", ", eligibleMethodNames)} delivery"
+                            : "delivery";
+
+                        if (model.IsFreeShipping || effectiveSubTotal > threshold || remaining <= decimal.Zero)
+                        {
+                            model.FreeShippingQualified = true;
+                            model.FreeShippingMessage = $"You qualify for free {deliveryLabel}!";
+                        }
+                        else
+                        {
+                            var formattedRemaining = await _priceFormatter.FormatPriceAsync(remaining, true, false);
+                            model.FreeShippingQualified = false;
+                            model.FreeShippingMessage = $"Spend {formattedRemaining} more for free {deliveryLabel}";
+                        }
+                    }
+                }
                 //a customer should visit the shopping cart page (hide checkout button) before going to checkout if:
                 //1. "terms of service" are enabled
                 //2. min order sub-total is OK
@@ -1197,13 +1308,15 @@ public partial class ShoppingCartModelFactory : IShoppingCartModelFactory
                         AttributeInfo = await _productAttributeFormatter.FormatAttributesAsync(product, sci.AttributesXml)
                     };
 
-                    //unit prices
+                    //unit prices & item-level discounts
                     if (product.CallForPrice &&
                         //also check whether the current user is impersonated
                         (!_orderSettings.AllowAdminsToBuyCallForPriceProducts || _workContext.OriginalCustomerIfImpersonated == null))
                     {
                         cartItemModel.UnitPrice = await _localizationService.GetResourceAsync("Products.CallForPrice");
                         cartItemModel.UnitPriceValue = 0;
+                        cartItemModel.SubTotal = cartItemModel.UnitPrice;
+                        cartItemModel.SubTotalValue = 0;
                     }
                     else
                     {
@@ -1211,6 +1324,28 @@ public partial class ShoppingCartModelFactory : IShoppingCartModelFactory
                         var shoppingCartUnitPriceWithDiscount = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(shoppingCartUnitPriceWithDiscountBase, currentCurrency);
                         cartItemModel.UnitPrice = await _priceFormatter.FormatPriceAsync(shoppingCartUnitPriceWithDiscount);
                         cartItemModel.UnitPriceValue = shoppingCartUnitPriceWithDiscount;
+
+                        var (sciSubTotalBase, sciDiscountBase, _, _) = await _shoppingCartService.GetSubTotalAsync(sci, true);
+                        var (sciSubTotalWithTaxBase, _) = await _taxService.GetProductPriceAsync(product, sciSubTotalBase);
+                        var sciSubTotal = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(sciSubTotalWithTaxBase, currentCurrency);
+                        cartItemModel.SubTotal = await _priceFormatter.FormatPriceAsync(sciSubTotal);
+                        cartItemModel.SubTotalValue = sciSubTotal;
+
+                        if (sciDiscountBase > decimal.Zero)
+                        {
+                            var (sciDiscountWithTaxBase, _) = await _taxService.GetProductPriceAsync(product, sciDiscountBase);
+                            if (sciDiscountWithTaxBase > decimal.Zero)
+                            {
+                                var sciDiscount = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(sciDiscountWithTaxBase, currentCurrency);
+                                cartItemModel.Discount = await _priceFormatter.FormatPriceAsync(sciDiscount);
+                                cartItemModel.DiscountValue = sciDiscount;
+
+                                var (originalUnitPriceBase, _) = await _taxService.GetProductPriceAsync(product, (await _shoppingCartService.GetUnitPriceAsync(sci, false)).unitPrice);
+                                var originalUnitPrice = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(originalUnitPriceBase, currentCurrency);
+                                if (originalUnitPrice > shoppingCartUnitPriceWithDiscount)
+                                    cartItemModel.OriginalUnitPrice = await _priceFormatter.FormatPriceAsync(originalUnitPrice);
+                            }
+                        }
                     }
 
                     //picture
@@ -1292,24 +1427,27 @@ public partial class ShoppingCartModelFactory : IShoppingCartModelFactory
                 if (shoppingCartShippingBase.HasValue)
                 {
                     var shoppingCartShipping = await _currencyService.ConvertFromPrimaryStoreCurrencyAsync(shoppingCartShippingBase.Value, currentCurrency);
-                    model.Shipping = await _priceFormatter.FormatShippingPriceAsync(shoppingCartShipping, true);
+                    model.Shipping = shoppingCartShipping <= decimal.Zero
+                        ? await _localizationService.GetResourceAsync("ShoppingCart.Totals.Shipping.Free", currentLanguage.Id, logIfNotFound: false, defaultValue: "Free")
+                        : await _priceFormatter.FormatShippingPriceAsync(shoppingCartShipping, true);
 
-                    //selected shipping method
+                    //selected shipping method (or resolved default when customer has not explicitly chosen one yet)
                     selectedShippingOption = await _genericAttributeService.GetAttributeAsync<ShippingOption>(customer,
                         NopCustomerDefaults.SelectedShippingOptionAttribute, store.Id);
+                    var pickupPoint = await _genericAttributeService.GetAttributeAsync<PickupPoint>(customer,
+                        NopCustomerDefaults.SelectedPickupPointAttribute, store.Id);
+
+                    if (selectedShippingOption == null && pickupPoint == null)
+                        selectedShippingOption = await _orderTotalCalculationService.GetDefaultShippingOptionAsync(cart);
+
                     if (selectedShippingOption != null)
                     {
                         model.SelectedShippingMethod = selectedShippingOption.Name;
                         model.IsPickupInStore = selectedShippingOption.IsPickupInStore;
                     }
 
-                    if (!model.IsPickupInStore)
-                    {
-                        var pickupPoint = await _genericAttributeService.GetAttributeAsync<PickupPoint>(customer,
-                            NopCustomerDefaults.SelectedPickupPointAttribute, store.Id);
-                        if (pickupPoint != null)
-                            model.IsPickupInStore = true;
-                    }
+                    if (!model.IsPickupInStore && pickupPoint != null)
+                        model.IsPickupInStore = true;
                 }
             }
             else
