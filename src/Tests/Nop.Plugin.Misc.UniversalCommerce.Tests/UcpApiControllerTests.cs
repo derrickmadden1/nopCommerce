@@ -342,6 +342,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Tests
 
             var cartCap = (JObject)Assert.Single((JArray)ucp["capabilities"]!["dev.ucp.shopping.cart"]!);
             Assert.Equal("2026-04-08", cartCap["version"]!.Value<string>());
+            Assert.Equal("https://ucp.dev/2026-04-08/specification/cart", cartCap["spec"]!.Value<string>());
             Assert.Equal("https://ucp.dev/2026-04-08/schemas/shopping/cart.json", cartCap["schema"]!.Value<string>());
 
             // 2026-04-08 uses top-level "signing_keys"

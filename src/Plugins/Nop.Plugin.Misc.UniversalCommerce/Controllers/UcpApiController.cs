@@ -200,6 +200,13 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
                 }
             };
 
+            // 2026-08-25 introduced domain subdirectories under specification/ (specification/shopping/cart);
+            // 2026-04-08 serves the cart specification at specification/cart (without shopping/).
+            var isLegacyVersion = string.CompareOrdinal(manifestVersion, UcpSettings.DefaultProtocolVersion) < 0;
+            var cartSpecUrl = isLegacyVersion
+                ? $"https://ucp.dev/{manifestVersion}/specification/cart"
+                : $"https://ucp.dev/{manifestVersion}/specification/shopping/cart";
+
             ucpSection["capabilities"] = new Dictionary<string, object>
             {
                 [CartCapabilityName] = new[]
@@ -207,7 +214,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
                     new Dictionary<string, object>
                     {
                         ["version"] = manifestVersion,
-                        ["spec"] = $"https://ucp.dev/{manifestVersion}/specification/shopping/cart",
+                        ["spec"] = cartSpecUrl,
                         ["schema"] = $"https://ucp.dev/{manifestVersion}/schemas/shopping/cart.json"
                     }
                 }
@@ -224,7 +231,7 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             if (publicKeys != null && publicKeys.Count > 0)
             {
                 // UCP 2026-08-25 uses top-level "keys"; UCP 2026-04-08 uses top-level "signing_keys"
-                var keysPropertyName = string.CompareOrdinal(manifestVersion, UcpSettings.DefaultProtocolVersion) < 0
+                var keysPropertyName = isLegacyVersion
                     ? "signing_keys"
                     : "keys";
                 manifest[keysPropertyName] = publicKeys;
