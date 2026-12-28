@@ -1,3 +1,4 @@
+using System;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,6 +10,13 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Infrastructure
     {
         public void ConfigureServices(IServiceCollection services, IConfiguration configuration)
         {
+            // Register HttpClient and resolver for UCP-Agent platform profile version negotiation
+            services.AddHttpClient(UcpPlatformVersionResolver.HttpClientName, client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(2);
+            });
+            services.AddScoped<IUcpPlatformVersionResolver, UcpPlatformVersionResolver>();
+
             // Register per-caller rate-limiting policy backed by UcpSettings
             services.AddRateLimiter(options =>
             {
