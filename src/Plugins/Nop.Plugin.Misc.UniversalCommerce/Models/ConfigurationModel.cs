@@ -22,6 +22,16 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Models
 
         public string? ActiveSigningKeyId { get; set; }
 
+        [NopResourceDisplayName("Plugins.Misc.UniversalCommerce.Fields.RequireApiKey")]
+        public bool RequireApiKey { get; set; }
+
+        [NopResourceDisplayName("Plugins.Misc.UniversalCommerce.Fields.ApiKey")]
+        public string? ApiKey { get; set; }
+
+        public bool HasApiKey { get; set; }
+
+        public string? NewlyGeneratedApiKey { get; set; }
+
         [NopResourceDisplayName("Plugins.Misc.UniversalCommerce.Fields.PermitLimit")]
         public int PermitLimit { get; set; }
 

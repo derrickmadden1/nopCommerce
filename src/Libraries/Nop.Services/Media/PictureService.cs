@@ -1297,7 +1297,7 @@ public partial class PictureService : IPictureService
     {
         string contentType = null;
 
-        switch (fileExtension.ToLower())
+        switch (fileExtension.ToLowerInvariant())
         {
             case ".bmp":
                 contentType = MimeTypes.ImageBmp;

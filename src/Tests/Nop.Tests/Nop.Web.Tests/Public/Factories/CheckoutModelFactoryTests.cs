@@ -57,7 +57,10 @@ public class CheckoutModelFactoryTests : ServiceTest
         _customer = await GetService<IWorkContext>().GetCurrentCustomerAsync();
 
         _rewardPointService = GetService<IRewardPointService>();
-        await _rewardPointService.AddRewardPointsHistoryEntryAsync(_customer, 10000, 1);
+        var rewardPointsHistoryId = await _rewardPointService.AddRewardPointsHistoryEntryAsync(_customer, 10000, 1);
+        var rewardPointsHistory = await _rewardPointService.GetRewardPointsHistoryEntryByIdAsync(rewardPointsHistoryId);
+        rewardPointsHistory.CreatedOnUtc = DateTime.UtcNow.AddSeconds(-2);
+        await _rewardPointService.UpdateRewardPointsHistoryEntryAsync(rewardPointsHistory);
 
         _shoppingCartService = GetService<IShoppingCartService>();
         _productService = GetService<IProductService>();

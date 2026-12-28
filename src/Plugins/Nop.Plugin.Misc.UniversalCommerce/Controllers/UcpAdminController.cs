@@ -1,4 +1,5 @@
 using System;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Nop.Core.Configuration;
@@ -19,6 +20,8 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
     [AutoValidateAntiforgeryToken]
     public class UcpAdminController : BasePluginController
     {
+        private const string NewApiKeyTempDataKey = "Ucp.NewlyGeneratedApiKey";
+
         private readonly ISettingService _settingService;
         private readonly INotificationService _notificationService;
         private readonly IEncryptionService _encryptionService;
@@ -47,6 +50,9 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
                 PublicSigningKeysJson = _ucpSettings.PublicSigningKeysJson,
                 HasPrivateSigningKey = !string.IsNullOrWhiteSpace(_ucpSettings.EncryptedSigningPrivateKeyPem),
                 ActiveSigningKeyId = _ucpSettings.ActiveSigningKeyId,
+                RequireApiKey = _ucpSettings.RequireApiKey,
+                HasApiKey = !string.IsNullOrWhiteSpace(_ucpSettings.EncryptedApiKey),
+                NewlyGeneratedApiKey = TempData?[NewApiKeyTempDataKey] as string,
                 PermitLimit = _ucpSettings.PermitLimit,
                 WindowInSeconds = _ucpSettings.WindowInSeconds,
                 QueueLimit = _ucpSettings.QueueLimit
@@ -65,7 +71,19 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             {
                 model.HasPrivateSigningKey = !string.IsNullOrWhiteSpace(_ucpSettings.EncryptedSigningPrivateKeyPem);
                 model.ActiveSigningKeyId = _ucpSettings.ActiveSigningKeyId;
+                model.HasApiKey = !string.IsNullOrWhiteSpace(_ucpSettings.EncryptedApiKey);
                 _notificationService.ErrorNotification("Public Signing Keys must be a valid JSON array of public JWK objects (containing 'kty' and 'kid', and never a private 'd' parameter).");
+                return View("~/Plugins/Misc.UniversalCommerce/Views/Configure.cshtml", model);
+            }
+
+            var enteredApiKey = model.ApiKey?.Trim() ?? string.Empty;
+            var hasExistingApiKey = !string.IsNullOrWhiteSpace(_ucpSettings.EncryptedApiKey);
+            if (model.RequireApiKey && string.IsNullOrEmpty(enteredApiKey) && !hasExistingApiKey)
+            {
+                model.HasPrivateSigningKey = !string.IsNullOrWhiteSpace(_ucpSettings.EncryptedSigningPrivateKeyPem);
+                model.ActiveSigningKeyId = _ucpSettings.ActiveSigningKeyId;
+                model.HasApiKey = false;
+                _notificationService.ErrorNotification("Generate or enter an API key before enabling 'Require X-API-Key on Cart API Endpoints'.");
                 return View("~/Plugins/Misc.UniversalCommerce/Views/Configure.cshtml", model);
             }
 
@@ -80,6 +98,11 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             {
                 _ucpSettings.EncryptedSigningPrivateKeyPem = string.Empty;
                 _ucpSettings.ActiveSigningKeyId = string.Empty;
+            }
+            _ucpSettings.RequireApiKey = model.RequireApiKey;
+            if (!string.IsNullOrEmpty(enteredApiKey))
+            {
+                _ucpSettings.EncryptedApiKey = _encryptionService.EncryptText(enteredApiKey);
             }
             _ucpSettings.ManifestLastModifiedUtc = DateTime.UtcNow;
             _ucpSettings.PermitLimit = model.PermitLimit;
@@ -105,6 +128,27 @@ namespace Nop.Plugin.Misc.UniversalCommerce.Controllers
             await _settingService.SaveSettingAsync(_ucpSettings);
             _notificationService.SuccessNotification($"Generated new EC P-256 (ES256) signing keypair (kid: {generated.KeyId}). Public JWK is now published in /.well-known/ucp and the private key is stored encrypted.");
 
+            return RedirectToAction(nameof(Configure));
+        }
+
+        [HttpPost]
+        public async Task<IActionResult> GenerateApiKey()
+        {
+            var randomBytes = RandomNumberGenerator.GetBytes(32);
+            var token = "ucp_live_" + Convert.ToBase64String(randomBytes)
+                .TrimEnd('=')
+                .Replace('+', '-')
+                .Replace('/', '_');
+
+            _ucpSettings.EncryptedApiKey = _encryptionService.EncryptText(token);
+            await _settingService.SaveSettingAsync(_ucpSettings);
+
+            if (TempData != null)
+            {
+                TempData[NewApiKeyTempDataKey] = token;
+            }
+
+            _notificationService.SuccessNotification("Generated a new UCP Cart API key (stored encrypted). Copy it below now — it will not be shown again.");
             return RedirectToAction(nameof(Configure));
         }
     }
