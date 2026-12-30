@@ -34,8 +34,9 @@ namespace Nop.Plugin.Widgets.AgentSearch.Controllers
             {
                 status = "online",
                 endpoint = $"{host}/api/agent/search",
+                mcp = $"{host}/mcp",
                 method = "POST",
-                description = "Agent Search API for Rose Cottage Croft. Send a POST request with JSON body containing 'query'.",
+                description = "Agent Search API for Rose Cottage Croft. Send a POST request with JSON body containing 'query', or connect via MCP at /mcp.",
                 openApi = $"{host}/.well-known/openapi-agent-search.json"
             });
         }

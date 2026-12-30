@@ -34,6 +34,7 @@ namespace Nop.Plugin.Widgets.AgentSearch.Infrastructure
             services.AddScoped<IQueryUnderstandingService, PassthroughQueryUnderstandingService>();
             services.AddScoped<IAgentSearchService, AgentSearchService>();
             services.AddScoped<IAgentKeyService, AgentKeyService>();
+            services.AddScoped<IMcpSearchHandler, McpSearchHandler>();
         }
 
         public void Configure(IApplicationBuilder application)
