@@ -200,7 +200,8 @@ namespace Nop.Plugin.Widgets.AgentSearch.Controllers
                       ""min_price"": {{ ""type"": ""number"" }},
                       ""max_price"": {{ ""type"": ""number"" }},
                       ""category"": {{ ""type"": ""string"" }},
-                      ""in_stock"": {{ ""type"": ""boolean"" }}
+                      ""in_stock"": {{ ""type"": ""boolean"" }},
+                      ""ships_to"": {{ ""type"": ""string"", ""description"": ""ISO 3166-1 alpha-2 country code (e.g. GB)"" }}
                     }}
                   }}
                 }}
@@ -234,7 +235,9 @@ namespace Nop.Plugin.Widgets.AgentSearch.Controllers
                             }}
                           }},
                           ""availability"": {{ ""type"": ""string"" }},
-                          ""categoryNames"": {{ ""type"": ""array"", ""items"": {{ ""type"": ""string"" }} }}
+                          ""categoryNames"": {{ ""type"": ""array"", ""items"": {{ ""type"": ""string"" }} }},
+                          ""manufacturerNames"": {{ ""type"": ""array"", ""items"": {{ ""type"": ""string"" }} }},
+                          ""shipsTo"": {{ ""type"": ""array"", ""items"": {{ ""type"": ""string"" }}, ""description"": ""ISO 3166-1 alpha-2 country codes this product ships to (e.g. GB)"" }}
                         }}
                       }}
                     }},

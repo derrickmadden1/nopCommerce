@@ -305,6 +305,12 @@ namespace Nop.Plugin.Widgets.AgentSearch.Services
                                 {
                                     ["type"] = "array",
                                     ["items"] = new Dictionary<string, object> { ["type"] = "string" }
+                                },
+                                ["shipsTo"] = new Dictionary<string, object>
+                                {
+                                    ["type"] = "array",
+                                    ["items"] = new Dictionary<string, object> { ["type"] = "string" },
+                                    ["description"] = "ISO 3166-1 alpha-2 country codes this product ships to (e.g. ['GB'])."
                                 }
                             }
                         }

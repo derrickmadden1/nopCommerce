@@ -10,6 +10,7 @@ using Nop.Core.Domain.Catalog;
 using Nop.Core.Domain.Media;
 using Nop.Plugin.Widgets.AgentSearch.Models;
 using Nop.Services.Catalog;
+using Nop.Services.Directory;
 using Nop.Services.Helpers;
 using Nop.Services.Media;
 using Nop.Services.Seo;
@@ -27,6 +28,9 @@ namespace Nop.Plugin.Widgets.AgentSearch.Services
         private readonly IAzureProductSearchClient _searchClient;
         private readonly IQueryUnderstandingService _queryUnderstanding;
         private readonly IProductService _productService;
+        private readonly IManufacturerService _manufacturerService;
+        private readonly ICountryService _countryService;
+        private readonly IStoreContext _storeContext;
         private readonly IPictureService _pictureService;
         private readonly IUrlRecordService _urlRecordService;
         private readonly IWebHelper _webHelper;
@@ -37,6 +41,9 @@ namespace Nop.Plugin.Widgets.AgentSearch.Services
             IAzureProductSearchClient searchClient,
             IQueryUnderstandingService queryUnderstanding,
             IProductService productService,
+            IManufacturerService manufacturerService,
+            ICountryService countryService,
+            IStoreContext storeContext,
             IPictureService pictureService,
             IUrlRecordService urlRecordService,
             IWebHelper webHelper,
@@ -46,6 +53,9 @@ namespace Nop.Plugin.Widgets.AgentSearch.Services
             _searchClient = searchClient;
             _queryUnderstanding = queryUnderstanding;
             _productService = productService;
+            _manufacturerService = manufacturerService;
+            _countryService = countryService;
+            _storeContext = storeContext;
             _pictureService = pictureService;
             _urlRecordService = urlRecordService;
             _webHelper = webHelper;
@@ -76,7 +86,7 @@ namespace Nop.Plugin.Widgets.AgentSearch.Services
             var enrichedProducts = result.Products;
             if (enrichedProducts.Any())
             {
-                enrichedProducts = await EnrichAndFilterProductsAsync(enrichedProducts);
+                enrichedProducts = await EnrichAndFilterProductsAsync(enrichedProducts, filters);
             }
 
             return new AgentSearchResponse
@@ -87,7 +97,9 @@ namespace Nop.Plugin.Widgets.AgentSearch.Services
             };
         }
 
-        private async Task<List<AgentProductResult>> EnrichAndFilterProductsAsync(List<AgentProductResult> items)
+        private async Task<List<AgentProductResult>> EnrichAndFilterProductsAsync(
+            List<AgentProductResult> items,
+            AgentSearchFilters filters)
         {
             var ids = items
                 .Select(p => int.TryParse(p.Id, out var id) ? id : 0)
@@ -101,6 +113,27 @@ namespace Nop.Plugin.Widgets.AgentSearch.Services
             var products = (await _productService.GetProductsByIdsAsync(ids)).ToDictionary(p => p.Id);
             var storeLocation = _webHelper.GetStoreLocation();
             var pictureSize = _mediaSettings.ProductDetailsPictureSize > 0 ? _mediaSettings.ProductDetailsPictureSize : 550;
+
+            var store = await _storeContext.GetCurrentStoreAsync();
+            var fallbackBrandName = !string.IsNullOrWhiteSpace(store?.Name) ? store.Name.Trim() : null;
+
+            // Batch-load manufacturers for all returned products (2 queries total, no N+1)
+            var productManufacturerIds = await _manufacturerService.GetProductManufacturerIdsAsync(ids)
+                ?? new Dictionary<int, int[]>();
+            var distinctManufacturerIds = productManufacturerIds.Values
+                .Where(v => v != null)
+                .SelectMany(v => v)
+                .Distinct()
+                .ToArray();
+            var manufacturersById = distinctManufacturerIds.Length > 0
+                ? (await _manufacturerService.GetManufacturersByIdsAsync(distinctManufacturerIds))
+                    .Where(m => m != null && !m.Deleted && !string.IsNullOrWhiteSpace(m.Name))
+                    .ToDictionary(m => m.Id, m => m.Name.Trim())
+                : new Dictionary<int, string>();
+
+            // Resolve store shipping countries (ISO 3166-1 alpha-2, e.g. ["GB"])
+            var shippingCountries = await GetStoreShippingCountryCodesAsync();
+            var requestedShipsTo = NormalizeCountryCode(filters?.ShipsTo);
 
             var enrichedList = new List<AgentProductResult>();
             var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -140,6 +173,44 @@ namespace Nop.Plugin.Widgets.AgentSearch.Services
                         }
                     }
 
+                    // Enrich ManufacturerNames from nopCommerce catalog (fallback to store name if unmapped)
+                    if (productManufacturerIds.TryGetValue(product.Id, out var mappedMfgIds) && mappedMfgIds != null)
+                    {
+                        var dbManufacturerNames = mappedMfgIds
+                            .Where(mId => manufacturersById.ContainsKey(mId))
+                            .Select(mId => manufacturersById[mId])
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+
+                        if (dbManufacturerNames.Count > 0)
+                        {
+                            item.ManufacturerNames = dbManufacturerNames;
+                        }
+                    }
+
+                    if (item.ManufacturerNames == null || item.ManufacturerNames.Count == 0)
+                    {
+                        item.ManufacturerNames = fallbackBrandName != null
+                            ? new List<string> { fallbackBrandName }
+                            : new List<string>();
+                    }
+
+                    // Enrich ShipsTo from store shipping countries for shippable products
+                    if (item.ShipsTo == null || item.ShipsTo.Count == 0)
+                    {
+                        var isNonShippableDigital = !product.IsShipEnabled && (product.IsDownload || product.IsGiftCard);
+                        item.ShipsTo = isNonShippableDigital
+                            ? new List<string>()
+                            : new List<string>(shippingCountries);
+                    }
+
+                    // Enforce ships_to filter if caller requested a specific destination country
+                    if (!string.IsNullOrWhiteSpace(requestedShipsTo) &&
+                        !item.ShipsTo.Contains(requestedShipsTo, StringComparer.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
                     // Clean and enrich description
                     var rawDescription = item.Description;
                     if (string.IsNullOrWhiteSpace(rawDescription))
@@ -168,6 +239,30 @@ namespace Nop.Plugin.Widgets.AgentSearch.Services
             }
 
             return enrichedList;
+        }
+
+        private async Task<List<string>> GetStoreShippingCountryCodesAsync()
+        {
+            var countries = await _countryService.GetAllCountriesForShippingAsync();
+            var codes = countries?
+                .Where(c => c != null && !string.IsNullOrWhiteSpace(c.TwoLetterIsoCode))
+                .Select(c => c.TwoLetterIsoCode.Trim().ToUpperInvariant())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (codes == null || codes.Count == 0)
+                return new List<string> { "GB" };
+
+            return codes;
+        }
+
+        private static string? NormalizeCountryCode(string? code)
+        {
+            if (string.IsNullOrWhiteSpace(code))
+                return null;
+
+            var normalized = code.Trim().ToUpperInvariant();
+            return normalized == "UK" ? "GB" : normalized;
         }
 
         private static string CleanDescription(string input)
