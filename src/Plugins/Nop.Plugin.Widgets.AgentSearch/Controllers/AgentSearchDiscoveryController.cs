@@ -35,6 +35,13 @@ namespace Nop.Plugin.Widgets.AgentSearch.Controllers
                     },
                     new
                     {
+                        anchor = $"{host}/mcp",
+                        rel = "service-meta",
+                        href = $"{host}/.well-known/agent.json",
+                        type = "application/json"
+                    },
+                    new
+                    {
                         anchor = $"{host}/api/ucp/v1",
                         rel = "service-meta",
                         href = $"{host}/.well-known/ucp",
@@ -67,18 +74,26 @@ namespace Nop.Plugin.Widgets.AgentSearch.Controllers
                     name = storeName,
                     domain = domain
                 },
-                apis = new[]
+                apis = new object[]
                 {
                     new
                     {
                         type = "openapi",
                         url = $"{host}/.well-known/openapi-agent-search.json",
                         description = "Product catalog search and inventory API for AI agents."
+                    },
+                    new
+                    {
+                        type = "mcp",
+                        transport = "streamable-http",
+                        url = $"{host}/mcp",
+                        description = "Model Context Protocol (MCP) server exposing product catalog search."
                     }
                 },
                 web = new
                 {
-                    search = $"{host}/api/agent/search"
+                    search = $"{host}/api/agent/search",
+                    mcp = $"{host}/mcp"
                 }
             };
 
@@ -111,20 +126,29 @@ namespace Nop.Plugin.Widgets.AgentSearch.Controllers
                 capabilities = new
                 {
                     search = true,
-                    catalog = true
+                    catalog = true,
+                    mcp = true
                 },
-                apis = new[]
+                apis = new object[]
                 {
                     new
                     {
                         type = "openapi",
                         url = $"{host}/.well-known/openapi-agent-search.json",
                         description = "Product catalog search API for AI agents."
+                    },
+                    new
+                    {
+                        type = "mcp",
+                        transport = "streamable-http",
+                        url = $"{host}/mcp",
+                        description = "Model Context Protocol (MCP) Streamable HTTP endpoint for product catalog search."
                     }
                 },
                 endpoints = new
                 {
                     search = $"{host}/api/agent/search",
+                    mcp = $"{host}/mcp",
                     openapi = $"{host}/.well-known/openapi-agent-search.json",
                     apiCatalog = $"{host}/.well-known/api-catalog",
                     poppy = $"{host}/.well-known/poppy.json",
