@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Nop.Core;
+using Nop.Core.Caching;
 using Nop.Core.Domain.Catalog;
 using Nop.Core.Domain.Common;
 using Nop.Core.Domain.Customers;
@@ -31,6 +32,7 @@ namespace Nop.Plugin.DiscountRules.MultiBuy.Services
     public class MultiBuyOrderTotalCalculationService : OrderTotalCalculationService
     {
         private readonly ISettingService _settingService;
+        private readonly IStaticCacheManager _staticCacheManager;
         private readonly MultiBuyDiscountService _multiBuyDiscountService;
 
         public MultiBuyOrderTotalCalculationService(
@@ -59,6 +61,7 @@ namespace Nop.Plugin.DiscountRules.MultiBuy.Services
             ShoppingCartSettings shoppingCartSettings,
             TaxSettings taxSettings,
             ISettingService settingService,
+            IStaticCacheManager staticCacheManager,
             MultiBuyDiscountService multiBuyDiscountService)
             : base(
                 catalogSettings,
@@ -87,6 +90,7 @@ namespace Nop.Plugin.DiscountRules.MultiBuy.Services
                 taxSettings)
         {
             _settingService = settingService;
+            _staticCacheManager = staticCacheManager;
             _multiBuyDiscountService = multiBuyDiscountService;
         }
 
@@ -129,7 +133,9 @@ namespace Nop.Plugin.DiscountRules.MultiBuy.Services
             var multiBuyDiscounts = new List<(Nop.Core.Domain.Discounts.Discount discount, DiscountRequirement requirement)>();
             foreach (var discount in allowedDiscounts)
             {
-                var requirements = await _discountService.GetAllDiscountRequirementsAsync(discount.Id);
+                var reqCacheKey = _staticCacheManager.PrepareKeyForDefaultCache(NopDiscountDefaults.DiscountRequirementsByDiscountCacheKey, discount.Id);
+                var requirements = await _staticCacheManager.GetAsync(reqCacheKey, async () =>
+                    await _discountService.GetAllDiscountRequirementsAsync(discount.Id));
                 var mbReq = requirements.FirstOrDefault(r =>
                     r.DiscountRequirementRuleSystemName == DiscountRequirementDefaults.SYSTEM_NAME);
 
@@ -150,21 +156,26 @@ namespace Nop.Plugin.DiscountRules.MultiBuy.Services
 
                 foreach (var (discount, requirement) in multiBuyDiscounts)
                 {
-                    var settingsKey = string.Format(DiscountRequirementDefaults.SETTINGS_KEY, requirement.Id);
-                    var mbSettingsJson = await _settingService.GetSettingByKeyAsync<string>(settingsKey);
-
-                    MultiBuyRequirementSettings mbSettings = null;
-                    if (!string.IsNullOrEmpty(mbSettingsJson))
+                    var settingsCacheKey = _staticCacheManager.PrepareKeyForDefaultCache(DiscountRequirementDefaults.MultiBuySettingsByRequirementCacheKey, requirement.Id);
+                    var mbSettings = await _staticCacheManager.GetAsync(settingsCacheKey, async () =>
                     {
-                        try
+                        var settingsKey = string.Format(DiscountRequirementDefaults.SETTINGS_KEY, requirement.Id);
+                        var mbSettingsJson = await _settingService.GetSettingByKeyAsync<string>(settingsKey);
+
+                        if (!string.IsNullOrEmpty(mbSettingsJson))
                         {
-                            mbSettings = Newtonsoft.Json.JsonConvert.DeserializeObject<MultiBuyRequirementSettings>(mbSettingsJson);
+                            try
+                            {
+                                return Newtonsoft.Json.JsonConvert.DeserializeObject<MultiBuyRequirementSettings>(mbSettingsJson);
+                            }
+                            catch (Exception)
+                            {
+                                // ignore
+                            }
                         }
-                        catch (Exception)
-                        {
-                            // ignore
-                        }
-                    }
+
+                        return null;
+                    });
 
                     if (mbSettings != null)
                     {

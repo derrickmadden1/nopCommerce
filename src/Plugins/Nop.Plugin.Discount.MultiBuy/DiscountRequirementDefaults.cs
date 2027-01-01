@@ -1,4 +1,6 @@
 
+using Nop.Core.Caching;
+
 namespace Nop.Plugin.DiscountRules.MultiBuy;
 
 /// <summary>
@@ -20,4 +22,12 @@ public static class DiscountRequirementDefaults
     /// The system name of the discount requirement rule
     /// </summary>
     public const string SYSTEM_NAME = "DiscountRules.MultiBuy";
+
+    /// <summary>
+    /// Cache key for deserialized MultiBuy settings per discount requirement identifier
+    /// </summary>
+    /// <remarks>
+    /// {0} : discount requirement id
+    /// </remarks>
+    public static CacheKey MultiBuySettingsByRequirementCacheKey => new("Nop.plugin.multibuy.settings.byreq.{0}");
 }

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Nop.Core.Caching;
 using Nop.Plugin.Widgets.AiRecommendations.Models;
 using Nop.Plugin.Widgets.AiRecommendations.Services;
 using Nop.Plugin.Widgets.AiRecommendations.Tasks;
@@ -19,17 +20,20 @@ public class AiRecommendationsController : BasePluginController
     private readonly ISettingService _settingService;
     private readonly INotificationService _notificationService;
     private readonly EmbeddingService _embeddingService;
+    private readonly IStaticCacheManager _staticCacheManager;
 
     public AiRecommendationsController(
         AiRecommendationsSettings settings,
         ISettingService settingService,
         INotificationService notificationService,
-        EmbeddingService embeddingService)
+        EmbeddingService embeddingService,
+        IStaticCacheManager staticCacheManager)
     {
         _settings = settings;
         _settingService = settingService;
         _notificationService = notificationService;
         _embeddingService = embeddingService;
+        _staticCacheManager = staticCacheManager;
     }
 
     public IActionResult Configure()
@@ -73,6 +77,7 @@ public class AiRecommendationsController : BasePluginController
         _settings.AzureKeyVaultSecretName = model.AzureKeyVaultSecretName?.Trim() ?? string.Empty;
 
         await _settingService.SaveSettingAsync(_settings);
+        await _staticCacheManager.RemoveByPrefixAsync(AiRecommendationsDefaults.CachePrefix);
         _notificationService.SuccessNotification("AI Recommendations settings saved.");
 
         return RedirectToAction("Configure");
