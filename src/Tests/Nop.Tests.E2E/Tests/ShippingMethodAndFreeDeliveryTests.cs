@@ -98,6 +98,97 @@ public class ShippingMethodAndFreeDeliveryTests : CheckoutTestBase
     }
 
     [Test]
+    [Description("Verifies that on arrival at 'Select Shipping Method' (before touching any radio), the order summary shows the pre-selected shipping rate and shipping-inclusive total, and updates live when switching methods")]
+    public async Task ShippingMethod_Shows_Selected_Shipping_And_Total_On_Arrival_And_Updates_Live()
+    {
+        var navigator = new ShippingNavigator(Settings);
+
+        await navigator.AddProductToCartAsync(Page);
+        await navigator.GoToShippingMethodFromCartAsync(Page);
+
+        var cards = Page.Locator(".method-grid-modern .method-card-modern");
+        await cards.First.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 15000 });
+
+        var totalInfo = Page.Locator(".order-summary .total-info").First;
+        await totalInfo.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 10000 });
+
+        var checkedRadio = Page.Locator(".method-grid-modern input[name='shippingoption']:checked").First;
+        await checkedRadio.WaitForAsync(new() { State = WaitForSelectorState.Attached, Timeout = 5000 });
+
+        var totalExclShippingRaw = await totalInfo.GetAttributeAsync("data-total-excl-shipping");
+        var initialRateRaw = await checkedRadio.GetAttributeAsync("data-shipping-rate");
+        var initialMethodName = (await checkedRadio.GetAttributeAsync("data-shipping-name")) ?? string.Empty;
+
+        Assert.That(decimal.TryParse(totalExclShippingRaw, NumberStyles.Any, CultureInfo.InvariantCulture, out var totalExclShipping), Is.True,
+            $"Expected numeric data-total-excl-shipping attribute on .total-info, got '{totalExclShippingRaw}'.");
+        Assert.That(decimal.TryParse(initialRateRaw, NumberStyles.Any, CultureInfo.InvariantCulture, out var initialRate), Is.True,
+            $"Expected numeric data-shipping-rate attribute on pre-selected radio, got '{initialRateRaw}'.");
+
+        var initialShippingCellText = (await totalInfo.Locator("tr.shipping-cost .cart-total-right").First.InnerTextAsync()).Trim();
+        var initialOrderTotalText = (await totalInfo.Locator("tr.order-total .cart-total-right").First.InnerTextAsync()).Trim();
+        var expectedInitialTotal = Math.Round(totalExclShipping + initialRate, 2);
+
+        TestContext.WriteLine($"[Arrival] ExclShipping=£{totalExclShipping:F2}, PreSelected='{initialMethodName}' (£{initialRate:F2}), SummaryShipping='{initialShippingCellText}', SummaryTotal='{initialOrderTotalText}'");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(initialShippingCellText, Does.Not.Contain("Calculated during checkout").IgnoreCase,
+                "Shipping row on Select Shipping Method should show the pre-selected rate on arrival instead of 'Calculated during checkout'.");
+            Assert.That(initialOrderTotalText, Does.Not.Contain("Calculated during checkout").IgnoreCase,
+                "Order total row on Select Shipping Method should show the shipping-inclusive total on arrival.");
+            if (initialRate <= 0m)
+            {
+                Assert.That(initialShippingCellText, Does.Contain("Free").IgnoreCase,
+                    "Zero-rate pre-selected shipping option should display 'Free'.");
+            }
+            else
+            {
+                Assert.That(ParsePrice(initialShippingCellText), Is.EqualTo(initialRate),
+                    $"Expected summary shipping cost on arrival to equal £{initialRate:F2}.");
+            }
+            Assert.That(ParsePrice(initialOrderTotalText), Is.EqualTo(expectedInitialTotal),
+                $"Expected summary order total on arrival to equal subtotal-excl-shipping (£{totalExclShipping:F2}) + pre-selected shipping (£{initialRate:F2}) = £{expectedInitialTotal:F2}.");
+        });
+
+        var cardCount = await cards.CountAsync();
+        if (cardCount >= 2)
+        {
+            var initialUrl = Page.Url;
+            var firstCard = cards.Nth(0);
+            var secondCard = cards.Nth(1);
+            var secondRadio = secondCard.Locator("input[name='shippingoption']").First;
+            var secondMethodName = (await secondRadio.GetAttributeAsync("data-shipping-name")) ?? (await secondCard.Locator(".method-name").InnerTextAsync()).Trim();
+            var secondRateRaw = await secondRadio.GetAttributeAsync("data-shipping-rate");
+            Assert.That(decimal.TryParse(secondRateRaw, NumberStyles.Any, CultureInfo.InvariantCulture, out var secondRate), Is.True,
+                $"Expected numeric data-shipping-rate on second option, got '{secondRateRaw}'.");
+
+            await SelectShippingCardAndWaitForSummaryAsync(Page, secondCard, secondMethodName);
+
+            var updatedTotalText = (await totalInfo.Locator("tr.order-total .cart-total-right").First.InnerTextAsync()).Trim();
+            var expectedSecondTotal = Math.Round(totalExclShipping + secondRate, 2);
+            Assert.Multiple(() =>
+            {
+                Assert.That(Page.Url, Is.EqualTo(initialUrl), "Switching shipping method should update summary live without page navigation.");
+                Assert.That(ParsePrice(updatedTotalText), Is.EqualTo(expectedSecondTotal),
+                    $"Expected summary total to update immediately to £{expectedSecondTotal:F2} when selecting '{secondMethodName}'.");
+            });
+
+            var firstRadio = firstCard.Locator("input[name='shippingoption']").First;
+            var firstMethodName = (await firstRadio.GetAttributeAsync("data-shipping-name")) ?? (await firstCard.Locator(".method-name").InnerTextAsync()).Trim();
+            var firstRateRaw = await firstRadio.GetAttributeAsync("data-shipping-rate");
+            Assert.That(decimal.TryParse(firstRateRaw, NumberStyles.Any, CultureInfo.InvariantCulture, out var firstRate), Is.True,
+                $"Expected numeric data-shipping-rate on first option, got '{firstRateRaw}'.");
+
+            await SelectShippingCardAndWaitForSummaryAsync(Page, firstCard, firstMethodName);
+
+            var restoredTotalText = (await totalInfo.Locator("tr.order-total .cart-total-right").First.InnerTextAsync()).Trim();
+            var expectedFirstTotal = Math.Round(totalExclShipping + firstRate, 2);
+            Assert.That(ParsePrice(restoredTotalText), Is.EqualTo(expectedFirstTotal),
+                $"Expected summary total to restore to £{expectedFirstTotal:F2} when switching back to '{firstMethodName}'.");
+        }
+    }
+
+    [Test]
     [Description("Verifies that when a customer has a stored shipping option (shown on Cart), re-entering checkout pre-selects that stored option on 'Select Shipping Method'")]
     public async Task ShippingMethod_Stored_Option_Remains_Selected_When_Reentering_Checkout()
     {

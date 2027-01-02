@@ -482,6 +482,57 @@ public class PayPalCheckoutTests : CheckoutTestBase
         });
     }
 
+    [Test]
+    [Description("Verifies that blocking the PayPal JS SDK displays the explanatory wallet fallback message and logs a render-failure diagnostic beacon")]
+    public async Task PayPal_Blocked_Sdk_Shows_Wallet_Fallback_And_Logs_Failure()
+    {
+        var failureBeaconReceived = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await Page.RouteAsync("**/paypal.com/sdk/js*", async route =>
+        {
+            await route.AbortAsync("blockedbyclient");
+        });
+
+        await Page.RouteAsync("**/PayPalCommercePublic/LogWalletRenderFailure*", async route =>
+        {
+            failureBeaconReceived.TrySetResult(route.Request.PostData ?? string.Empty);
+            await route.ContinueAsync();
+        });
+
+        try
+        {
+            var navigator = new CheckoutStepNavigator(Settings);
+            await navigator.NavigateToPayPalCardFieldsAsync(Page);
+
+            var fallbackBanner = Page.Locator("#paypal-buttons-fallback");
+            await fallbackBanner.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 15000 });
+
+            var fallbackText = (await fallbackBanner.InnerTextAsync()).Trim();
+            TestContext.WriteLine($"[PayPal Blocked SDK] Fallback banner text: '{fallbackText}'");
+
+            var beaconTask = await Task.WhenAny(failureBeaconReceived.Task, Task.Delay(5000));
+            var beaconPayload = beaconTask == failureBeaconReceived.Task ? await failureBeaconReceived.Task : null;
+            TestContext.WriteLine($"[PayPal Blocked SDK] Diagnostic beacon payload: '{beaconPayload ?? "<none>"}'");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(fallbackText, Does.Contain("PayPal isn't available right now").IgnoreCase,
+                    "Expected explanatory fallback copy when the PayPal SDK fails to load.");
+                Assert.That(fallbackText, Does.Contain("card").IgnoreCase,
+                    "Fallback message should reassure shoppers they can still pay by card.");
+                Assert.That(beaconPayload, Is.Not.Null,
+                    "Expected a LogWalletRenderFailure diagnostic beacon when the PayPal SDK is blocked.");
+                Assert.That(beaconPayload, Does.Contain("sdk_unavailable").IgnoreCase,
+                    $"Expected diagnostic reason 'sdk_unavailable' in beacon payload, got '{beaconPayload}'.");
+            });
+        }
+        finally
+        {
+            await Page.UnrouteAsync("**/paypal.com/sdk/js*");
+            await Page.UnrouteAsync("**/PayPalCommercePublic/LogWalletRenderFailure*");
+        }
+    }
+
     private static async Task FillPayPalHostedCardFieldsAsync(IPage page, string cardNumber, string expiry, string cvv, string cardholderName)
     {
         // PayPal CardFields mounts a hidden prerender iframe alongside the visible active iframe; scope strictly inside each container
