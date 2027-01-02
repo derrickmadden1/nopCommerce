@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
+using Nop.Core.Caching;
 using Nop.Core.Domain.Discounts;
 using Nop.Plugin.DiscountRules.MultiBuy.Models;
 using Nop.Plugin.DiscountRules.MultiBuy.Services;
@@ -29,6 +30,7 @@ public class DiscountRulesMultiBuyController : BasePluginController
     private readonly IProductModelFactory _productModelFactory;
     private readonly IProductService _productService;
     private readonly ISettingService _settingService;
+    private readonly IStaticCacheManager _staticCacheManager;
     private readonly MultiBuyBundleSyncService _multiBuyBundleSyncService;
 
     #endregion
@@ -39,12 +41,14 @@ public class DiscountRulesMultiBuyController : BasePluginController
         IProductModelFactory productModelFactory,
         IProductService productService,
         ISettingService settingService,
+        IStaticCacheManager staticCacheManager,
         MultiBuyBundleSyncService multiBuyBundleSyncService)
     {
         _discountService = discountService;
         _productModelFactory = productModelFactory;
         _productService = productService;
         _settingService = settingService;
+        _staticCacheManager = staticCacheManager;
         _multiBuyBundleSyncService = multiBuyBundleSyncService;
     }
 
@@ -233,6 +237,7 @@ public class DiscountRulesMultiBuyController : BasePluginController
 
         var settingsKey = string.Format(DiscountRequirementDefaults.SETTINGS_KEY, discountRequirement.Id);
         await _settingService.SetSettingAsync(settingsKey, Newtonsoft.Json.JsonConvert.SerializeObject(settings));
+        await _staticCacheManager.RemoveAsync(DiscountRequirementDefaults.MultiBuySettingsByRequirementCacheKey, discountRequirement.Id);
 
         // Full sync to linked bundle product if configured
         if (settings.BundledProductId > 0)
@@ -270,6 +275,8 @@ public class DiscountRulesMultiBuyController : BasePluginController
             promptTemplate,
             targetCategoryId);
 
+        await _staticCacheManager.RemoveAsync(DiscountRequirementDefaults.MultiBuySettingsByRequirementCacheKey, requirementId);
+
         return Ok(new
         {
             Success = true,
@@ -295,6 +302,7 @@ public class DiscountRulesMultiBuyController : BasePluginController
         if (settings != null)
         {
             await _multiBuyBundleSyncService.UnlinkBundleProductAsync(requirementId, settings);
+            await _staticCacheManager.RemoveAsync(DiscountRequirementDefaults.MultiBuySettingsByRequirementCacheKey, requirementId);
         }
 
         return Ok(new { Success = true });

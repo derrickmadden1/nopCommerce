@@ -391,10 +391,21 @@ public class PayPalCommercePublicController : BasePublicController
     [HttpPost]
     public async Task<IActionResult> ConfirmOrderPost(string orderId, string orderGuid, string liabilityShift, bool captchaValid)
     {
-        if (TryGetCompletedOrderId(orderId, out var existingCompletedOrderId))
-            return RedirectToRoute(NopRouteNames.Standard.CHECKOUT_COMPLETED, new { orderId = existingCompletedOrderId });
-
         var customer = await _workContext.GetCurrentCustomerAsync();
+        var attemptTimestampUtc = DateTime.UtcNow.ToString("O");
+
+        if (TryGetCompletedOrderId(orderId, out var existingCompletedOrderId))
+        {
+            await _logger.InformationAsync(
+                $"{PayPalCommerceDefaults.SystemName} ConfirmOrderPost idempotent replay at {attemptTimestampUtc}: paypalOrderId={orderId}, existingNopOrderId={existingCompletedOrderId}, customerId={customer?.Id ?? 0}.",
+                customer: customer);
+            return RedirectToRoute(NopRouteNames.Standard.CHECKOUT_COMPLETED, new { orderId = existingCompletedOrderId });
+        }
+
+        await _logger.InformationAsync(
+            $"{PayPalCommerceDefaults.SystemName} ConfirmOrderPost attempt at {attemptTimestampUtc}: paypalOrderId={orderId}, liabilityShift={liabilityShift ?? "none"}, customerId={customer?.Id ?? 0}.",
+            customer: customer);
+
         var lockKey = !string.IsNullOrWhiteSpace(orderId)
             ? $"finalize-order:{orderId.Trim().ToUpperInvariant()}"
             : $"finalize-customer:{customer?.Id ?? 0}";
@@ -407,6 +418,10 @@ public class PayPalCommercePublicController : BasePublicController
             acquired = await lockEntry.Semaphore.WaitAsync(0);
             if (!acquired)
             {
+                await _logger.WarningAsync(
+                    $"{PayPalCommerceDefaults.SystemName} ConfirmOrderPost duplicate in-flight submission intercepted at {attemptTimestampUtc}: paypalOrderId={orderId}, customerId={customer?.Id ?? 0}.",
+                    customer: customer);
+
                 var waited = await lockEntry.Semaphore.WaitAsync(TimeSpan.FromSeconds(60));
                 if (waited)
                 {
@@ -448,12 +463,19 @@ public class PayPalCommercePublicController : BasePublicController
 
             if (!string.IsNullOrEmpty(completedModel.Error))
             {
+                await _logger.WarningAsync(
+                    $"{PayPalCommerceDefaults.SystemName} ConfirmOrderPost failed during completion at {DateTime.UtcNow:O}: paypalOrderId={orderId}, customerId={customer?.Id ?? 0}, error={completedModel.Error}",
+                    customer: customer);
                 _notificationService.ErrorNotification(completedModel.Error);
                 return View("~/Plugins/Payments.PayPalCommerce/Views/Public/ConfirmOrder.cshtml", model);
             }
 
             if (!string.IsNullOrEmpty(completedModel.OrderId))
                 CacheCompletedOrderId(orderId, completedModel.OrderId);
+
+            await _logger.InformationAsync(
+                $"{PayPalCommerceDefaults.SystemName} ConfirmOrderPost completed at {DateTime.UtcNow:O}: paypalOrderId={orderId}, nopOrderId={completedModel.OrderId}, customerId={customer?.Id ?? 0}.",
+                customer: customer);
 
             if (!string.IsNullOrEmpty(completedModel.Warning))
                 _notificationService.ErrorNotification(completedModel.Warning);

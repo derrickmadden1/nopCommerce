@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Nop.Core;
+using Nop.Core.Caching;
 using Nop.Core.Domain.Orders;
 using Nop.Core.Http;
 using Nop.Plugin.DiscountRules.MultiBuy.Models;
@@ -27,6 +28,7 @@ namespace Nop.Plugin.DiscountRules.MultiBuy.Components
         private readonly IStoreContext _storeContext;
         private readonly IWorkContext _workContext;
         private readonly IUrlRecordService _urlRecordService;
+        private readonly IStaticCacheManager _staticCacheManager;
         private readonly MultiBuyDiscountService _multiBuyDiscountService;
 
         public MultiBuyWidgetViewComponent(
@@ -37,6 +39,7 @@ namespace Nop.Plugin.DiscountRules.MultiBuy.Components
             IStoreContext storeContext,
             IWorkContext workContext,
             IUrlRecordService urlRecordService,
+            IStaticCacheManager staticCacheManager,
             MultiBuyDiscountService multiBuyDiscountService)
         {
             _discountService = discountService;
@@ -46,6 +49,7 @@ namespace Nop.Plugin.DiscountRules.MultiBuy.Components
             _storeContext = storeContext;
             _workContext = workContext;
             _urlRecordService = urlRecordService;
+            _staticCacheManager = staticCacheManager;
             _multiBuyDiscountService = multiBuyDiscountService;
         }
 
@@ -268,23 +272,31 @@ namespace Nop.Plugin.DiscountRules.MultiBuy.Components
 
         private async Task<MultiBuyRequirementSettings> GetMultiBuySettingsAsync(int discountId)
         {
-            var requirements = await _discountService.GetAllDiscountRequirementsAsync(discountId);
+            var reqCacheKey = _staticCacheManager.PrepareKeyForDefaultCache(NopDiscountDefaults.DiscountRequirementsByDiscountCacheKey, discountId);
+            var requirements = await _staticCacheManager.GetAsync(reqCacheKey, async () =>
+                await _discountService.GetAllDiscountRequirementsAsync(discountId));
+
             var mbReq = requirements.FirstOrDefault(r => r.DiscountRequirementRuleSystemName == DiscountRequirementDefaults.SYSTEM_NAME);
-            
-            if (mbReq != null)
+
+            if (mbReq == null)
+                return null;
+
+            var settingsCacheKey = _staticCacheManager.PrepareKeyForDefaultCache(DiscountRequirementDefaults.MultiBuySettingsByRequirementCacheKey, mbReq.Id);
+            return await _staticCacheManager.GetAsync(settingsCacheKey, async () =>
             {
                 var settingsKey = string.Format(DiscountRequirementDefaults.SETTINGS_KEY, mbReq.Id);
                 var json = await _settingService.GetSettingByKeyAsync<string>(settingsKey);
                 if (!string.IsNullOrEmpty(json))
                 {
-                    try 
-                    { 
+                    try
+                    {
                         return Newtonsoft.Json.JsonConvert.DeserializeObject<MultiBuyRequirementSettings>(json);
                     }
                     catch { }
                 }
-            }
-            return null;
+
+                return null;
+            });
         }
     }
 }

@@ -1,4 +1,6 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging;
+using Nop.Core.Caching;
 using Nop.Core.Domain.Catalog;
 using Nop.Services.Catalog;
 using Nop.Services.Orders;
@@ -12,19 +14,22 @@ public class RecommendationService
     private readonly IOrderService _orderService;
     private readonly AiRecommendationsSettings _settings;
     private readonly ILogger<RecommendationService> _logger;
+    private readonly IStaticCacheManager _staticCacheManager;
 
     public RecommendationService(
         EmbeddingService embeddingService,
         IProductService productService,
         IOrderService orderService,
         AiRecommendationsSettings settings,
-        ILogger<RecommendationService> logger)
+        ILogger<RecommendationService> logger,
+        IStaticCacheManager staticCacheManager)
     {
         _embeddingService = embeddingService;
         _productService = productService;
         _orderService = orderService;
         _settings = settings;
         _logger = logger;
+        _staticCacheManager = staticCacheManager;
     }
 
     /// <summary>
@@ -37,20 +42,29 @@ public class RecommendationService
 
         try
         {
-            var targetEmbedding = await _embeddingService.GetProductEmbeddingAsync(productId);
-            if (targetEmbedding == null) return new List<Product>();
+            var cacheKey = _staticCacheManager.PrepareKeyForDefaultCache(
+                AiRecommendationsDefaults.SimilarProductIdsCacheKey,
+                productId,
+                count,
+                _settings.MinSimilarityScore.ToString("F4", CultureInfo.InvariantCulture));
 
-            var allEmbeddings = await _embeddingService.GetAllEmbeddingsAsync();
+            var similarProductIds = await _staticCacheManager.GetAsync(cacheKey, async () =>
+            {
+                var allEmbeddings = await _embeddingService.GetAllEmbeddingsAsync();
+                if (!allEmbeddings.TryGetValue(productId, out var targetEmbedding))
+                    return new List<int>();
 
-            var scored = allEmbeddings
-                .Where(kv => kv.Key != productId)
-                .Select(kv => (ProductId: kv.Key, Score: CosineSimilarity(targetEmbedding, kv.Value)))
-                .Where(x => x.Score >= _settings.MinSimilarityScore)
-                .OrderByDescending(x => x.Score)
-                .Take(count)
-                .ToList();
+                return allEmbeddings
+                    .Where(kv => kv.Key != productId)
+                    .Select(kv => (ProductId: kv.Key, Score: CosineSimilarity(targetEmbedding, kv.Value)))
+                    .Where(x => x.Score >= _settings.MinSimilarityScore)
+                    .OrderByDescending(x => x.Score)
+                    .Take(count)
+                    .Select(x => x.ProductId)
+                    .ToList();
+            });
 
-            return await LoadProductsInOrderAsync(scored.Select(x => x.ProductId).ToList());
+            return await LoadProductsInOrderAsync(similarProductIds);
         }
         catch (Exception ex)
         {
@@ -70,11 +84,14 @@ public class RecommendationService
 
         try
         {
-            // Get product IDs the customer has previously ordered
-            var orders = await _orderService.SearchOrdersAsync(customerId: customerId);
+            if (customerId <= 0)
+                return await GetPopularProductsAsync(count);
+
+            // Get product IDs the customer has previously ordered (limit to last 10 orders)
+            var orders = await _orderService.SearchOrdersAsync(customerId: customerId, pageSize: 10);
             var purchasedProductIds = new HashSet<int>();
 
-            foreach (var order in orders.Take(10)) // Last 10 orders is sufficient
+            foreach (var order in orders)
             {
                 var items = await _orderService.GetOrderItemsAsync(order.Id);
                 foreach (var item in items)
@@ -84,12 +101,13 @@ public class RecommendationService
             if (!purchasedProductIds.Any())
                 return await GetPopularProductsAsync(count); // Fallback for new customers
 
+            var allEmbeddings = await _embeddingService.GetAllEmbeddingsAsync();
+
             // Build centroid embedding from all purchased product embeddings
             var purchaseEmbeddings = new List<float[]>();
             foreach (var pid in purchasedProductIds)
             {
-                var embedding = await _embeddingService.GetProductEmbeddingAsync(pid);
-                if (embedding != null)
+                if (allEmbeddings.TryGetValue(pid, out var embedding))
                     purchaseEmbeddings.Add(embedding);
             }
 
@@ -97,7 +115,6 @@ public class RecommendationService
                 return await GetPopularProductsAsync(count);
 
             var centroid = ComputeCentroid(purchaseEmbeddings);
-            var allEmbeddings = await _embeddingService.GetAllEmbeddingsAsync();
 
             var excludeIds = new HashSet<int>(purchasedProductIds);
             if (excludeProductIds != null)
@@ -127,13 +144,22 @@ public class RecommendationService
     /// </summary>
     private async Task<IList<Product>> GetPopularProductsAsync(int count)
     {
-        var products = await _productService.SearchProductsAsync(
-            pageSize: count,
-            orderBy: ProductSortingEnum.CreatedOn,
-            overridePublished: true
-        );
+        var cacheKey = _staticCacheManager.PrepareKeyForDefaultCache(
+            AiRecommendationsDefaults.PopularProductIdsCacheKey,
+            count);
 
-        return products.ToList();
+        var popularProductIds = await _staticCacheManager.GetAsync(cacheKey, async () =>
+        {
+            var products = await _productService.SearchProductsAsync(
+                pageSize: count,
+                orderBy: ProductSortingEnum.CreatedOn,
+                overridePublished: true
+            );
+
+            return products.Select(p => p.Id).ToList();
+        });
+
+        return await LoadProductsInOrderAsync(popularProductIds);
     }
 
     private async Task<IList<Product>> LoadProductsInOrderAsync(IList<int> productIds)

@@ -5,6 +5,7 @@ using Azure;
 using Azure.AI.OpenAI;
 using Azure.Identity;
 using Azure.Security.KeyVault.Secrets;
+using Nop.Core.Caching;
 using Nop.Data;
 using Nop.Plugin.Widgets.AiRecommendations.Data;
 using Nop.Services.Catalog;
@@ -19,19 +20,22 @@ public class EmbeddingService
     private readonly IProductService _productService;
     private readonly ICategoryService _categoryService;
     private readonly ILogger _logger;
+    private readonly IStaticCacheManager _staticCacheManager;
 
     public EmbeddingService(
         AiRecommendationsSettings settings,
         IRepository<ProductEmbeddingRecord> embeddingRepository,
         IProductService productService,
         ICategoryService categoryService,
-        ILogger logger)
+        ILogger logger,
+        IStaticCacheManager staticCacheManager)
     {
         _settings = settings;
         _embeddingRepository = embeddingRepository;
         _productService = productService;
         _categoryService = categoryService;
         _logger = logger;
+        _staticCacheManager = staticCacheManager;
     }
 
     /// <summary>
@@ -67,7 +71,7 @@ public class EmbeddingService
                 var embedding = await GenerateEmbeddingAsync(client, content);
                 if (embedding == null) continue;
 
-                await UpsertEmbeddingAsync(product.Id, embedding, hash);
+                await UpsertEmbeddingAsync(product.Id, embedding, hash, clearCache: false);
                 processed++;
 
                 // Brief pause to avoid hitting rate limits
@@ -79,36 +83,42 @@ public class EmbeddingService
             }
         }
 
+        if (processed > 0)
+            await _staticCacheManager.RemoveByPrefixAsync(AiRecommendationsDefaults.CachePrefix);
+
         await _logger.InformationAsync($"Embedding generation complete. Processed: {processed}, Skipped (unchanged): {skipped}");
     }
 
     /// <summary>
-    /// Gets the embedding vector for a single product, generating it if needed
+    /// Gets the embedding vector for a single product from the cached embeddings dictionary
     /// </summary>
     public async Task<float[]?> GetProductEmbeddingAsync(int productId)
     {
-        var record = await GetEmbeddingRecordAsync(productId);
-        if (record == null) return null;
-
-        return JsonSerializer.Deserialize<float[]>(record.EmbeddingJson);
+        var allEmbeddings = await GetAllEmbeddingsAsync();
+        return allEmbeddings.TryGetValue(productId, out var vector) ? vector : null;
     }
 
     /// <summary>
-    /// Gets all stored embeddings — used for similarity comparison
+    /// Gets all stored embeddings — cached in static cache and used for similarity comparison
     /// </summary>
     public async Task<Dictionary<int, float[]>> GetAllEmbeddingsAsync()
     {
-        var records = await _embeddingRepository.GetAllAsync(q => q);
-        var result = new Dictionary<int, float[]>();
+        var cacheKey = _staticCacheManager.PrepareKeyForDefaultCache(AiRecommendationsDefaults.AllEmbeddingsCacheKey);
 
-        foreach (var record in records)
+        return await _staticCacheManager.GetAsync(cacheKey, async () =>
         {
-            var vector = JsonSerializer.Deserialize<float[]>(record.EmbeddingJson);
-            if (vector != null)
-                result[record.ProductId] = vector;
-        }
+            var records = await _embeddingRepository.GetAllAsync(q => q);
+            var result = new Dictionary<int, float[]>(records.Count);
 
-        return result;
+            foreach (var record in records)
+            {
+                var vector = JsonSerializer.Deserialize<float[]>(record.EmbeddingJson);
+                if (vector != null)
+                    result[record.ProductId] = vector;
+            }
+
+            return result;
+        });
     }
 
     private async Task<float[]?> GenerateEmbeddingAsync(OpenAIClient client, string content)
@@ -126,7 +136,7 @@ public class EmbeddingService
         }
     }
 
-    private async Task UpsertEmbeddingAsync(int productId, float[] embedding, string hash)
+    private async Task UpsertEmbeddingAsync(int productId, float[] embedding, string hash, bool clearCache = true)
     {
         var existing = await GetEmbeddingRecordAsync(productId);
         var json = JsonSerializer.Serialize(embedding);
@@ -148,13 +158,16 @@ public class EmbeddingService
                 GeneratedAtUtc = DateTime.UtcNow
             });
         }
+
+        if (clearCache)
+            await _staticCacheManager.RemoveByPrefixAsync(AiRecommendationsDefaults.CachePrefix);
     }
 
     private async Task<ProductEmbeddingRecord?> GetEmbeddingRecordAsync(int productId)
     {
-        return await _embeddingRepository.GetAllAsync(q =>
-            q.Where(r => r.ProductId == productId))
-            .ContinueWith(t => t.Result.FirstOrDefault());
+        var records = await _embeddingRepository.GetAllAsync(q =>
+            q.Where(r => r.ProductId == productId));
+        return records.FirstOrDefault();
     }
 
     private static string BuildEmbeddingContent(string name, string? shortDesc, string? fullDesc)

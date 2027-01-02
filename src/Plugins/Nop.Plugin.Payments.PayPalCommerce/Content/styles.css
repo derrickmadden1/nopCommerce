@@ -628,6 +628,20 @@ input[type=submit] {
   text-align: left;
 }
 
+#paypal-buttons-fallback {
+  display: none;
+  max-width: 480px;
+  margin: 8px auto 14px auto;
+  padding: 12px 16px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background-color: #f8fafc;
+  color: #334155;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  text-align: center;
+}
+
 #card-field-submit-button.paypal-button {
   width: 100% !important;
   height: 48px !important;
